@@ -366,6 +366,8 @@ check("_RECOMPUTING is a threading.Event",
 import copy
 original_cache = copy.deepcopy(srv._DASHBOARD_CACHE)
 original_recomputing = srv._RECOMPUTING.is_set()
+_real_history = (open(srv.HISTORY_FILE, "rb").read()
+                 if os.path.exists(srv.HISTORY_FILE) else None)
 
 FAKE_DATA = {
     "total_score": 55, "decision": "NEUTRAL", "decision_color": "yellow",
@@ -381,6 +383,12 @@ FAKE_DATA = {
     "conflicts": [], "roundtable": [], "ts": time.time() - 1000,
     "score_delta": 0, "stale": False,
 }
+
+# Stand-in for the live compute: no network, no history.json write. It holds
+# until the checks below run so _RECOMPUTING is still set when observed.
+_9_release = threading.Event()
+_9_do_recompute_orig = srv._do_recompute
+srv._do_recompute = lambda: _9_release.wait(5)
 
 try:
     with srv._DASHBOARD_LOCK:
@@ -398,11 +406,22 @@ try:
     check("_RECOMPUTING was set (background thread launched)",
           srv._RECOMPUTING.is_set())
 finally:
+    _9_release.set()
+    for _t in threading.enumerate():
+        if _t.name == "recompute":
+            _t.join(timeout=30)
+    srv._do_recompute = _9_do_recompute_orig
     # Restore original cache state so other tests aren't affected
     with srv._DASHBOARD_LOCK:
         srv._DASHBOARD_CACHE.update(original_cache)
     if not original_recomputing:
         srv._RECOMPUTING.clear()
+
+# 2026-12-03: this section's background refresh ran a live compute and saved
+# a 1-entry history.json over the running server's 16 sparkline snapshots.
+check("§9: background refresh leaves the real history.json untouched",
+      (open(srv.HISTORY_FILE, "rb").read() if os.path.exists(srv.HISTORY_FILE)
+       else None) == _real_history)
 
 
 # ── §9b: background recompute failure must preserve stale cache ──────────
