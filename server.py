@@ -666,14 +666,16 @@ def _run_due_jobs(last_fired: dict) -> None:
     tradable = market_state()["state"] not in ("weekend", "closed")
 
     if _job_due(EOD_SNAPSHOT_TIME_ET, et, last_fired["eod"], tradable):
-        last_fired["eod"] = today
         eod_data = _fresh_dashboard()
-        record_daily_snapshot(eod_data, today)
-        # P3-001: one immutable forecast record per trading day, then grade
-        # any prior forecasts whose next session has since completed.
-        forecast_log.record_forecast(eod_data, today)
-        forecast_log.grade_pending()
-        logger.info("EOD snapshot recorded for %s", today)
+        # Invalid data (e.g. a macOS dark wake with no network) leaves the job
+        # unfired, so the next 30s cycle retries within the grace window.
+        if record_daily_snapshot(eod_data, today):
+            last_fired["eod"] = today
+            # P3-001: one immutable forecast record per trading day, then grade
+            # any prior forecasts whose next session has since completed.
+            forecast_log.record_forecast(eod_data, today)
+            forecast_log.grade_pending()
+            logger.info("EOD snapshot recorded for %s", today)
 
     if notify.channels_configured() and \
             _job_due(PUSH_TIME_ET, et, last_fired["push"], tradable):

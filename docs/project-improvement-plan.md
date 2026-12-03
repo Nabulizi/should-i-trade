@@ -514,6 +514,7 @@ Outcomes are appended or joined later without mutating the forecast.
 | P3-004 | pending | Add 12:00 midday track | Not pooled with EOD without stratification |
 | P3-019 | done | Schedule the EOD job on a local machine | Records only after the close on trading days; a late wake cannot log a mid-session reading |
 | P3-020 | done | Record the EOD forecast after closing data settles | The record matches the final close; the 16:10 run on 2026-11-02 logged 45 where the final-close reading was 42 (trend 20 vs 12, volatility 6 vs 1). VIX settles at 16:15 ET. Moving the 16:05 time changes the declared protocol in `docs/prospective-log.md` |
+| P3-021 | in_progress | Retry the EOD record after a brief Mac wake | A failed EOD attempt retries instead of losing the day. Nov 24, Nov 30 and Dec 2 went unrecorded because the server's 16:30 job and launchd's EOD job ran during 2-5 second macOS dark wakes with no network; every fetch failed and the log blamed SPY, the most-fetched symbol, whose breaker tripped first. The server marks the job fired only after a valid snapshot, so its 30-second loop retries within the 90-minute window; `eod_job.py` retries every 30 s until after hours ends at 8 PM. Records stay one per day and after the close only |
 | P3-018 | done | Log liquidity readings with each forecast | 4-week and 13-week readings stored and hash-covered; evaluation declared before live data |
 
 ### P3-B — Predeclare outcomes
