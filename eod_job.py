@@ -25,8 +25,10 @@ from __future__ import annotations
 
 import logging
 import sys
+import time
 
 logger = logging.getLogger("eod_job")
+_RETRY_SECS = 30  # same cadence as the server's scheduler loop
 
 
 def run() -> int:
@@ -47,10 +49,15 @@ def run() -> int:
         return 0
 
     today = now.date().isoformat()
-    data = compute_dashboard()
-    if not data.get("data_quality", {}).get("valid", False):
-        logger.warning("Live data invalid on %s — nothing recorded.", today)
-        return 1
+    # launchd often fires this during a seconds-long macOS dark wake with no
+    # network, so every fetch fails. Retry until the after-hours window closes;
+    # the process sleeps with the Mac and tries again at a later wake.
+    while not (data := compute_dashboard()).get("data_quality", {}).get("valid", False):
+        if market_state()["state"] != "afterhours":
+            logger.warning("Live data invalid on %s — nothing recorded.", today)
+            return 1
+        logger.warning("Live data invalid on %s — retrying in %ds.", today, _RETRY_SECS)
+        time.sleep(_RETRY_SECS)
 
     snap = record_daily_snapshot(data, today)
     recorded = forecast_log.record_forecast(data, today)

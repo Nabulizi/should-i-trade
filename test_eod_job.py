@@ -40,15 +40,37 @@ class TestEodJob(unittest.TestCase):
             mock_dash.assert_not_called()
 
     def test_invalid_data_records_nothing_and_exits_1(self):
-        with patch("data.market_state", return_value={"state": "afterhours"}), \
+        # Data stays invalid until the after-hours window closes.
+        with patch("data.market_state",
+                   side_effect=[{"state": "afterhours"}, {"state": "closed"}]), \
              patch("data.et_now", return_value=SETTLED), \
              patch("scoring.compute_dashboard",
                    return_value={"data_quality": {"valid": False}}), \
+             patch("time.sleep"), \
              patch("daily_history.record_daily_snapshot") as mock_snap, \
              patch("forecast_log.record_forecast") as mock_fc:
             self.assertEqual(eod_job.run(), 1)
             mock_snap.assert_not_called()
             mock_fc.assert_not_called()
+
+    def test_invalid_data_retries_while_after_hours(self):
+        # 2026-12-02: launchd fired the job during 2-second macOS dark wakes
+        # (17:40:17-17:40:19, 19:38:54-19:38:56). With no network every fetch
+        # failed and the day went unrecorded. A retry runs at a later wake.
+        payload = {"data_quality": {"valid": True}, "total_score": 61,
+                   "decision": "SELECTIVE"}
+        with patch("data.market_state", return_value={"state": "afterhours"}), \
+             patch("data.et_now", return_value=SETTLED), \
+             patch("scoring.compute_dashboard",
+                   side_effect=[{"data_quality": {"valid": False}}, payload]), \
+             patch("time.sleep") as mock_sleep, \
+             patch("daily_history.record_daily_snapshot",
+                   return_value={"date": "x"}) as mock_snap, \
+             patch("forecast_log.record_forecast", return_value=True), \
+             patch("forecast_log.grade_pending", return_value=0):
+            self.assertEqual(eod_job.run(), 0)
+            mock_sleep.assert_called_once()
+            mock_snap.assert_called_once_with(payload, "2026-11-02")
 
     def test_trading_day_records_snapshot_forecast_and_grades(self):
         payload = {"data_quality": {"valid": True}, "total_score": 61,

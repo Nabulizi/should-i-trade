@@ -192,5 +192,33 @@ class TestJobDue(unittest.TestCase):
         self.assertFalse(server._job_due("09:00", et, None, False))  # holiday/weekend
 
 
+class TestEodJobRetry(unittest.TestCase):
+    """server._run_due_jobs — a failed EOD attempt must not use up the day."""
+
+    def test_invalid_attempt_retries_next_cycle(self):
+        # 2026-12-02 16:33:59: the 16:30 job ran during a 5-second macOS dark
+        # wake with no network, was marked fired, and never retried that day.
+        from datetime import datetime as dt
+        import server
+        valid = _payload()
+        last_fired = {"eod": None, "push": None}
+        with patch.object(server, "et_now", return_value=dt(2026, 12, 2, 16, 34)), \
+             patch.object(server, "market_state", return_value={"state": "afterhours"}), \
+             patch.object(server, "_fresh_dashboard",
+                          side_effect=[_payload(valid=False), valid]), \
+             patch.object(server.forecast_log, "record_forecast") as mock_fc, \
+             patch.object(server.forecast_log, "grade_pending", return_value=0), \
+             patch.object(server.notify, "channels_configured", return_value=False), \
+             patch.object(server, "record_daily_snapshot",
+                          side_effect=[None, {"date": "2026-12-02"}]) as mock_snap:
+            server._run_due_jobs(last_fired)
+            self.assertIsNone(last_fired["eod"])
+            mock_fc.assert_not_called()
+            server._run_due_jobs(last_fired)
+            self.assertEqual(last_fired["eod"], "2026-12-02")
+            self.assertEqual(mock_snap.call_count, 2)
+            mock_fc.assert_called_once_with(valid, "2026-12-02")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
