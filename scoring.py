@@ -1505,6 +1505,16 @@ def risk_level(realized_vol_pct: float | None, spy_below_50: bool | None,
     return {"level": level, "color": color, "flags": flags, "checks": checks}
 
 
+def risk_level_from_closes(spy_closes: list[float], hyg_closes: list[float]) -> dict:
+    """The same risk read for any past day, from closes ending on that day."""
+    vol = vol_target_exposure(spy_closes)
+    spy_ma, hyg_ma = simple_ma(spy_closes, 50), simple_ma(hyg_closes, 50)
+    return risk_level(
+        vol["realized_annual_vol_pct"] if vol else None,
+        spy_closes[-1] <= spy_ma if spy_ma else None,
+        hyg_closes[-1] < hyg_ma * 0.998 if hyg_ma else None)
+
+
 def liquidity_with_vol_flag(liquidity: dict, vol_target: VolTargetInfo | None) -> dict:
     """Flag Tightening alongside above-median realized vol, the replay's riskiest
     state (backtest_liquidity.py). Display only; never an input to the score."""
