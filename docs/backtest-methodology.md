@@ -64,6 +64,20 @@ The README summarizes the composite score conservatively:
   13.2% cutoff came from this history, and daily samples overlap. It describes
   risk; it has shown no return-timing edge.
 
+- The "next session" range comes from `backtest_next_range.py`, with its pass
+  criteria and choice rule committed before the first run. It compared two ways to
+  state SPY's middle-half high-low range, fit on 2007-2015 and judged on 2016-2026:
+  quartiles by risk level, and quartiles of range per VIX point. Both passed. The
+  VIX method had 31% less error than one fixed range and the risk level 21% less, so
+  the page shows VIX. Its middle half held 46% of 2016-2026 days, and it beat the
+  fixed range in 11 of 11 years. Not fully blind: the risk-level quartiles had been
+  viewed earlier the same day.
+  Looked at after the result, so descriptive only: it runs low when VIX is 35 or more
+  (48% of days moved further than the stated range, against an expected 25%), which
+  is why the page adds a caution there, and a little high when VIX is under 13. It
+  also ran low over the 39 graded days of November-December 2026 (44% moved further).
+  It says how far SPY may move, never which way.
+
 - Classic's Execution Window failed `backtest_execution_window.py`, whose rows,
   outcomes and pass criteria were committed before the first run. Its labels don't
   match their calculations (for example, "Breakouts working?" only counts sectors

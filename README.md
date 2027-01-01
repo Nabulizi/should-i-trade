@@ -41,13 +41,15 @@ The dashboard shows a composite **Market Quality Score (0–100)**, five scoring
 | **Sector Heatmap** | All 11 SPDR sectors + 9 industry subsector ETFs |
 | **Market Conditions** | SPY, QQQ, VIX, VIX3M, HYG, GLD, DXY, TLT, 10Y yield, BTC |
 | **Daily Push Report** | Optional morning conditions report to Telegram / Discord (09:00 ET, trading days) |
+| **Next-session range** | How far SPY typically moves between its high and low, scaled to VIX, in dollars. Size only, never direction ([test](docs/backtest-methodology.md)) |
+| **Risk alerts** | Desktop notification when the risk level changes, while the page is open (Settings) |
 | **Since-Yesterday Delta** | Day-over-day score, pillar, and posture-band changes vs previous close |
 | **Watchlist Health** | Scores your personal watchlist symbols (TradingView format supported) |
 | **Prospective Forecast Log** | Daily immutable EOD forecast records, graded next session against predeclared outcomes ([design](docs/prospective-log.md)) |
 | **Health & Metrics** | `/health` and `/metrics` endpoints for monitoring |
 | **Rate Limiting** | 30 req/min per IP — protects against runaway polling |
 | **Responsive UI** | Works on mobile (≥320px) — simplified layout at ≤480px |
-| **Risk today** | One plain level from three flags, with its replay history. Display only, never scored |
+| **Risk today** | One plain level from three flags, when it began and the level before it, with its replay history. Display only, never scored |
 | **Liquidity context** | Six FRED series, each read as loosening/tightening vs 4 weeks ago. Context only, never scored |
 | **Zero API keys** | Yahoo Finance → Stooq → CoinGecko → Binance, plus FRED (all free) |
 
@@ -301,8 +303,8 @@ The `GEMINI_API_KEY` environment variable still takes priority over both files.
 ## Daily Push Report
 
 Every trading morning at **09:00 ET** the server can push a one-message
-conditions report — score with delta vs the previous close, posture band (and
-any band change), per-pillar deltas, data-quality state, and near-term
+conditions report — the risk level, when it began and its warnings, SPY's
+typical range for the session, score with delta vs the previous close, per-pillar deltas, data-quality state, and near-term
 econ/FOMC events — to Telegram and/or Discord. A close snapshot is recorded
 at **17:30 ET** each trading day (`daily_history.json`, git-ignored) and also
 powers the "Since the … close" strip on the dashboard. The push compares the
@@ -336,9 +338,9 @@ python3 notify.py    # prints the report; sends it if a channel is configured
 ```
 
 Tuning in `config.py`: `PUSH_TIME_ET`, `EOD_SNAPSHOT_TIME_ET`,
-`PUSH_ONLY_ON_BAND_CHANGE` (**default on**: pushes only when the posture band
-changed vs the previous close — daily score wiggles below the historical
-median move of ±14 pts are noise; set `False` for a push every morning),
+`PUSH_ONLY_ON_RISK_CHANGE` (**default on**: pushes only when the risk level
+changed at the last close, about 23 times a year in the replay; set `False` for
+a push every morning),
 `DASHBOARD_URL` (footer link). The public Render demo never pushes —
 it has no secrets.
 

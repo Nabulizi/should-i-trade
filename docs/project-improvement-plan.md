@@ -258,8 +258,8 @@ Do not hardcode an unexplained SSE cap. Configure it, test it, and observe metri
 | P0-024 | done | Remove filesystem paths from API | No local/Render absolute paths in public payloads |
 | P0-025 | done | Replace personal watchlist with generic example | Personal file is not shipped or served |
 | P0-026 | done | Git-ignore personal watchlists while retaining examples | Accidental commit prevented; example remains tracked |
-| P0-027 | in_progress | Serve only `static/` and `assets/`, and listen on this computer | `.git`, logs, the forecast log, `config_local.py` and watchlists return 404 for GET and HEAD; a local server binds 127.0.0.1 unless `HOST` is changed |
-| P0-028 | in_progress | Rate-limit on Cloudflare's client IP | `CF-Connecting-IP` is preferred in production, since a client controls the first `X-Forwarded-For` hop |
+| P0-027 | done | Serve only `static/` and `assets/`, and listen on this computer | `.git`, logs, the forecast log, `config_local.py` and watchlists return 404 for GET and HEAD; a local server binds 127.0.0.1 unless `HOST` is changed |
+| P0-028 | done | Rate-limit on Cloudflare's client IP | `CF-Connecting-IP` is preferred in production, since a client controls the first `X-Forwarded-For` hop |
 
 ### P0 validation gate
 
@@ -359,13 +359,17 @@ spy_equivalent_exposure = clamp(target_annual_vol / realized_annual_vol, 0, 1)
 | P1-037 | done | Lead with a risk line, three questions and one read | Rule and criteria frozen before replay; pillars, personas and series one click down; score calculation unchanged |
 | P1-036 | done | Correct calendar rows and count days on the ET date | Forward rows match BLS and BEA schedules; countdowns do not shift in the evening ET |
 | P1-044 | done | Do not score SPY volume until the day is complete | While stocks trade, today's bar holds part of a day's volume; it shows as "Day in progress" and adds no points (it subtracted 3 at 1:53 pm on 2026-11-24 as "low conviction"). Complete bars score as before, so the replay output is byte-identical to `main` and the EOD record is unchanged; no model version bump because no validated output changes (D-006) |
-| P1-047 | in_progress | Keep refreshing when the event stream is blocked | After a stale reply the page retries in 15 s instead of waiting for a stream event that may never come; both views |
-| P1-048 | in_progress | Do not describe a data outage as a market reading | No RISK-OFF alert and no desk read while data is invalid; alerts use the displayed band, so they share its 3-point buffer |
-| P1-049 | in_progress | Compare with the close before the one being shown | Before the open and on weekends the strip and push compared the last close with itself, so the band-change push could not fire; an outage no longer sends a push or uses up the day |
-| P1-050 | in_progress | Use 252 days for the VIX percentile | Live used 332 bars under a "1 year" label while the replay used 252; replay byte-identical, no logged day's points change, no version bump (D-006) |
-| P1-051 | in_progress | Close the session at 1 PM on early-close days | July 3, the day after Thanksgiving and Christmas Eve read After Hours from 13:00 ET |
-| P1-052 | in_progress | Correct the 2027 Fed dates and two labels | Jun 9 and Nov 17, no October decision, per the Fed's 2026-11-12 revision; the 200-day cap message no longer claims a score of 24 was capped; "ATH Dist" is now "From 1-year high", which is what it measures |
-| P1-053 | in_progress | Keep the Risk Manager consistent with the risk level | "No elevated-risk flags" appears only when its own points and the SPY volatility check are clear; on 2026-12-31 it sat under a High level |
+| P1-047 | done | Keep refreshing when the event stream is blocked | After a stale reply the page retries in 15 s instead of waiting for a stream event that may never come; both views |
+| P1-048 | done | Do not describe a data outage as a market reading | No RISK-OFF alert and no desk read while data is invalid; alerts use the displayed band, so they share its 3-point buffer |
+| P1-049 | done | Compare with the close before the one being shown | Before the open and on weekends the strip and push compared the last close with itself, so the band-change push could not fire; an outage no longer sends a push or uses up the day |
+| P1-050 | done | Use 252 days for the VIX percentile | Live used 332 bars under a "1 year" label while the replay used 252; replay byte-identical, no logged day's points change, no version bump (D-006) |
+| P1-051 | done | Close the session at 1 PM on early-close days | July 3, the day after Thanksgiving and Christmas Eve read After Hours from 13:00 ET |
+| P1-052 | done | Correct the 2027 Fed dates and two labels | Jun 9 and Nov 17, no October decision, per the Fed's 2026-11-12 revision; the 200-day cap message no longer claims a score of 24 was capped; "ATH Dist" is now "From 1-year high", which is what it measures |
+| P1-053 | done | Keep the Risk Manager consistent with the risk level | "No elevated-risk flags" appears only when its own points and the SPY volatility check are clear; on 2026-12-31 it sat under a High level |
+| P1-054 | in_progress | Say when the risk level began and what it was before | Recomputed from past closes, so missed days and the demo's temporary disk leave no gaps |
+| P1-055 | in_progress | Base alerts and the morning push on the risk level | The push leads with the level and fires only when it changed at the last close (`PUSH_ONLY_ON_RISK_CHANGE`); the page alert follows the level and has a switch in Settings, which the main page never had; Classic keeps its score alert |
+| P1-056 | in_progress | Show SPY's typical range for the next session | One sentence in dollars and %, size only, from the method P2-024 selected |
+| P1-057 | pending | Apply HYG's latest dividend when Yahoo has not | On 9 of 40 logged days (Nov 4-11, Dec 3-9, Dec 18) the live credit warning was on only because Yahoo had not yet adjusted HYG's history for its newest dividend, which put the risk level one step too high. The replay used fully adjusted prices. Affects the Macro pillar too, so it needs D-006 review |
 | P1-045 | done | Stop calling a VIX above VIX3M "contango" | Ratios above 1.00 up to the 1.05 backwardation line read "Mild Backwardation"; points unchanged |
 | P1-046 | done | Drop pre-open futures wording while stocks trade | During the open session the futures read omits "before the cash session has confirmed" and the gap-risk flag; premarket, after-hours and weekend wording unchanged |
 
@@ -450,6 +454,7 @@ prediction is optional and must be explicitly selected.
 | P2-011 | pending | Audit volatility collinearity | VIX features tested jointly and individually |
 | P2-012 | pending | Compare five pillars with three factors | Trend, participation, stress/liquidity candidate evaluated |
 | P2-023 | pending | Test a credit-widening risk check | Rule and pass criteria frozen before replay on long-history proxies (HYG vs IEF since 2007, Baa spread since 1990), including the 2015-16 energy credit bust; becomes a fourth risk-line check only if it passes, versioned per D-006. Log the credit ladder with each forecast so its own history builds past FRED's 3-year window |
+| P2-024 | in_progress | Test which past range describes the next session | Criteria and choice rule committed before the run; VIX-scaled range selected over risk-level ranges; stored with each forecast and judged at 60 graded records |
 | P2-022 | done | Test Classic's Execution Window | Frozen test failed (0 of 5 rows); not added to the new page; removed from Classic |
 | P2-021 | done | Audit HYG 50-day rule | A ±0.2% trigger for +8/-10 Macro points tested against the HY spread; versioned if changed. Audit found no case for a change: see `docs/backtest-methodology.md` |
 
@@ -524,8 +529,8 @@ Outcomes are appended or joined later without mutating the forecast.
 | P3-019 | done | Schedule the EOD job on a local machine | Records only after the close on trading days; a late wake cannot log a mid-session reading |
 | P3-020 | done | Record the EOD forecast after closing data settles | The record matches the final close; the 16:10 run on 2026-11-02 logged 45 where the final-close reading was 42 (trend 20 vs 12, volatility 6 vs 1). VIX settles at 16:15 ET. Moving the 16:05 time changes the declared protocol in `docs/prospective-log.md` |
 | P3-021 | done | Retry the EOD record after a brief Mac wake | A failed EOD attempt retries instead of losing the day. Nov 24, Nov 30 and Dec 2 went unrecorded because the server's 16:30 job and launchd's EOD job ran during 2-5 second macOS dark wakes with no network; every fetch failed and the log blamed SPY, the most-fetched symbol, whose breaker tripped first. The server marks the job fired only after a valid snapshot, so its 30-second loop retries within the 90-minute window; `eod_job.py` retries every 30 s until after hours ends at 8 PM. Records stay one per day and after the close only |
-| P3-022 | in_progress | Record and grade on final data | The EOD record moves to 17:30 ET, when 23 of 23 records matched the final trend score (11 of 13 at 16:30); outcomes are graded only after the bar's own date; see `docs/prospective-log.md` |
-| P3-023 | in_progress | Report every missed day and allow one shared log | `--audit` lists each missed trading day and `/health` counts them; `DATA_DIR` lets the server and the scheduled job share one log; an unreadable line no longer hides later records |
+| P3-022 | done | Record and grade on final data | The EOD record moves to 17:30 ET, when 23 of 23 records matched the final trend score (11 of 13 at 16:30); outcomes are graded only after the bar's own date; see `docs/prospective-log.md` |
+| P3-023 | done | Report every missed day and allow one shared log | `--audit` lists each missed trading day and `/health` counts them; `DATA_DIR` lets the server and the scheduled job share one log; an unreadable line no longer hides later records |
 | P3-018 | done | Log liquidity readings with each forecast | 4-week and 13-week readings stored and hash-covered; evaluation declared before live data |
 
 ### P3-B — Predeclare outcomes
@@ -681,3 +686,4 @@ A task or phase is complete only when applicable conditions hold:
 | 2026-11-24 | 2.6 | #82 merged (P1-044, P1-045, P1-046): SPY volume shows "Day in progress" and adds no points while stocks trade; a VIX above VIX3M reads "Mild Backwardation", not contango; the futures card drops pre-open wording during the session. Replay output byte-identical to the prior `main` (5,489 days), EOD record unchanged, no model version bump (D-006) | Claude |
 | 2026-12-03 | 2.7 | #83 merged (P3-021): a failed EOD attempt retries instead of losing the day. The server marks the 16:30 job fired only after a valid snapshot; `eod_job.py` retries every 30 s until 8 PM. Nov 24, Nov 30 and Dec 2 were lost to 2-5 second macOS dark wakes with no network, not to SPY. | Claude |
 | 2026-12-31 | 2.8 | #81 merged earlier (P1-043 done). Full-project review: P0-027, P0-028, P1-047 to P1-053, P3-022 and P3-023 in one PR. Replay output byte-identical to the prior `main` (5,489 days), no model version bump. The forecast protocol changes: recording moves to 17:30 ET and grading waits for final bars | Claude |
+| 2026-12-31 | 2.9 | #86 merged (P0-027, P0-028, P1-047 to P1-053, P3-022, P3-023). Risk level first: P1-054, P1-055, P1-056 and P2-024 in one PR; no score change. P1-057 added: late dividend adjustments raised the live risk level on 9 of 40 logged days | Claude |

@@ -121,6 +121,12 @@ class TestOutcomeMath(_TmpFiles):
         logged = fl._read_jsonl(fl.FORECAST_FILE)[0]["risk_read"]
         self.assertEqual(logged, {"level": "Elevated", "flags": ["SPY is below its 50-day average"]})
 
+    def test_record_keeps_the_next_session_range_for_grading(self):
+        dash = _dashboard()
+        dash["next_range"] = {"session": "2026-07-13", "vix": 17.0, "low_pct": 0.69, "high_pct": 1.24}
+        fl.record_forecast(dash, "2026-07-10")
+        self.assertEqual(fl._read_jsonl(fl.FORECAST_FILE)[0]["next_range"], dash["next_range"])
+
     def test_liquidity_failure_does_not_block_the_forecast(self):
         dash = _dashboard()
         dash["liquidity"] = {"valid": False}

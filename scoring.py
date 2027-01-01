@@ -23,14 +23,15 @@ from concurrent.futures import ThreadPoolExecutor as _TPE
 from typing import Any
 
 from data import (
-    get_quote, get_history, get_ohlcv, history_source, et_now,
+    get_quote, get_history, get_ohlcv, history_source, et_now, next_trading_day,
     btc_quote, btc_history, market_state, fomc_proximity, econ_proximity,
     fetch_fear_greed_stock, fetch_fear_greed_crypto,
     opex_proximity, seasonality, earnings_season, fetch_futures_tape, fetch_liquidity, fetch_credit,
+    yf_history_dated,
     yf_last_bar_date,
 )
 from config import PILLAR_WEIGHTS, VOL_TARGET_K, VOL_TARGET_WINDOW, BAND_HYSTERESIS_PTS
-from models import PillarResult, DashboardResult, VolTargetInfo
+from models import PillarResult, DashboardResult, Quote, VolTargetInfo
 
 # ─── configuration ─────────────────────────────────────────────────────────
 
@@ -1450,6 +1451,8 @@ def _fetch_instruments() -> dict:
         liquidity_f      = ex.submit(fetch_liquidity)
         credit_f         = ex.submit(fetch_credit)
         spy_last_bar_f   = ex.submit(yf_last_bar_date, "SPY", 220)
+        spy_dated_f      = ex.submit(yf_history_dated, "SPY", 220)
+        hyg_dated_f      = ex.submit(yf_history_dated, "HYG", 60)
 
     def _safe_result(fut, default):
         try:
@@ -1471,6 +1474,8 @@ def _fetch_instruments() -> dict:
         "liquidity":         _safe_result(liquidity_f, {"valid": False}),
         "credit":            _safe_result(credit_f, {"valid": False}),
         "spy_last_bar_date": _safe_result(spy_last_bar_f, None),
+        "spy_dated":         _safe_result(spy_dated_f, []),
+        "hyg_dated":         _safe_result(hyg_dated_f, []),
     }
 
 
@@ -1503,6 +1508,57 @@ def risk_level(realized_vol_pct: float | None, spy_below_50: bool | None,
     level, color = (("Normal", "gray") if not flags else
                     ("High", "red") if len(flags) == 3 else ("Elevated", "orange"))
     return {"level": level, "color": color, "flags": flags, "checks": checks}
+
+
+def risk_level_from_closes(spy_closes: list[float], hyg_closes: list[float]) -> dict:
+    """The same risk read for any past day, from closes ending on that day."""
+    vol = vol_target_exposure(spy_closes)
+    spy_ma, hyg_ma = simple_ma(spy_closes, 50), simple_ma(hyg_closes, 50)
+    return risk_level(
+        vol["realized_annual_vol_pct"] if vol else None,
+        spy_closes[-1] <= spy_ma if spy_ma else None,
+        hyg_closes[-1] < hyg_ma * 0.998 if hyg_ma else None)
+
+
+def risk_since(level: str | None, session: date | None,
+               spy: list[tuple[date, float]], hyg: list[tuple[date, float]]) -> dict:
+    """When this level began and the one before it, recomputed from past closes,
+    so a day the app was not running leaves no hole. Empty when unknown."""
+    if not level or not session:
+        return {}
+    hyg_by_day = dict(hyg)
+    days = [(d, c, hyg_by_day[d]) for d, c in spy if d < session and d in hyg_by_day]
+    since = session
+    for end in range(len(days), 49, -1):
+        window = days[end - 50:end]
+        past = risk_level_from_closes([x[1] for x in window], [x[2] for x in window])["level"]
+        if past != level:
+            return {"since": since.isoformat(), "previous": past} if past else {}
+        since = days[end - 1][0]
+    return {}
+
+
+# SPY's next-session high-low range per VIX point: 25th, 50th and 75th percentiles,
+# 2007-2026. backtest_next_range.py picked this over the risk level's own ranges.
+RANGE_PER_VIX = (0.0405, 0.0540, 0.0731)
+
+
+def next_session_range(spy_q: Quote | None, vix_q: Quote | None,
+                       market_open: bool, today: date) -> dict | None:
+    """SPY's typical high-to-low move for the session after the last close.
+    Size only, never direction. While stocks trade, that session is today."""
+    if not (spy_q and vix_q and spy_q.get("trade_date") and vix_q.get("trade_date")):
+        return None
+    trading = market_open and spy_q["trade_date"] == today
+    session = today if trading else next_trading_day(spy_q["trade_date"])
+    spy = spy_q.get("prevClose") if trading else spy_q.get("price")
+    # VIX also trades before the open, so its date decides which value is the close.
+    vix = vix_q.get("price") if vix_q["trade_date"] < session else vix_q.get("prevClose")
+    if not spy or not vix:
+        return None
+    low, mid, high = (k * vix for k in RANGE_PER_VIX)
+    return {"session": session.isoformat(), "vix": round(vix, 2), "spy": round(spy, 2),
+            "low_pct": round(low, 2), "mid_pct": round(mid, 2), "high_pct": round(high, 2)}
 
 
 def liquidity_with_vol_flag(liquidity: dict, vol_target: VolTargetInfo | None) -> dict:
@@ -1787,6 +1843,15 @@ def compute_dashboard(prev_decision: str | None = None) -> DashboardResult:
     spy_streak = _day_streak(spy_closes_spliced)
     vol_target = vol_target_exposure(spy_closes_spliced)
 
+    risk = risk_level(
+        vol_target["realized_annual_vol_pct"] if vol_target else None,
+        None if pillars["trend"]["details"].get("above_50") is None
+        else not pillars["trend"]["details"]["above_50"],
+        {"Below 50d": True, "Near 50d": False, "Neutral": False, "Above 50d": False}.get(
+            pillars["macro"]["details"].get("hyg_label")))
+    risk |= risk_since(risk["level"], spy_q.get("trade_date") if spy_q else None,
+                       instruments.get("spy_dated") or [], instruments.get("hyg_dated") or [])
+
     # 4. Assemble result
     mstate = instruments["mstate"]
     fomc   = instruments["fomc"]
@@ -1822,12 +1887,9 @@ def compute_dashboard(prev_decision: str | None = None) -> DashboardResult:
         "fear_greed_crypto": instruments["fng_crypto"],
         "spy_streak":        spy_streak,
         "vol_target":        vol_target,
-        "risk_read":         risk_level(
-            vol_target["realized_annual_vol_pct"] if vol_target else None,
-            None if pillars["trend"]["details"].get("above_50") is None
-            else not pillars["trend"]["details"]["above_50"],
-            {"Below 50d": True, "Near 50d": False, "Neutral": False, "Above 50d": False}.get(
-                pillars["macro"]["details"].get("hyg_label"))),
+        "risk_read":         risk,
+        "next_range":        next_session_range(spy_q, quotes.get("^VIX"),
+                                                mstate["state"] == "open", et_now().date()),
         "timestamp":         mstate["et_time"],
         # P1-003/P1-005: computation time and market-observation time are
         # different facts — a Saturday-night calculation shows Friday's close.

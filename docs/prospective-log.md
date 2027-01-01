@@ -99,6 +99,13 @@ every 63 trading days, so outcomes don't overlap. No conclusion before **8
 non-overlapping High readings**. If live data doesn't show that order, the line
 stops leading the page.
 
+## Next-session range (P2-024)
+
+From 2026-12-31 each record stores `next_range`: the session it is for, the VIX used,
+and the 25th, 50th and 75th percentile range. Declared before any record carried it:
+once 60 records are graded, the share of `range_size_pct` values between `low_pct` and
+`high_pct` should be 40-60%. Outside that, the page stops showing the range.
+
 ## Sample-size minimum (P3-009)
 
 No rolling metric is displayed for a track with fewer than

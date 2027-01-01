@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import config
 import notify
-from notify import build_report, band_changed, _fmt_delta
+from notify import build_report, band_changed, risk_changed, _fmt_delta
 
 
 def _payload(total=72, decision="CONSTRUCTIVE", valid=True):
@@ -55,6 +55,34 @@ class TestBandChanged(unittest.TestCase):
         self.assertTrue(band_changed(_payload(), _yesterday()))
         self.assertFalse(band_changed(_payload(decision="SELECTIVE"), _yesterday()))
         self.assertFalse(band_changed(_payload(), None))
+
+
+class TestRiskLeads(unittest.TestCase):
+    """P1-055: the push leads with the risk level and fires on its changes."""
+
+    def _data(self, **read):
+        data = _payload()
+        data["risk_read"] = {"level": "High", "checks": [
+            {"label": "SPY trend", "on": True}, {"label": "Credit", "on": False}], **read}
+        data["as_of"] = {"market_data_as_of": "2026-12-31"}
+        return data
+
+    def test_risk_and_range_come_before_the_score(self):
+        data = self._data(since="2026-12-31", previous="Elevated")
+        data["next_range"] = {"session": "2027-01-04", "spy": 723.41, "vix": 17.69,
+                              "low_pct": 0.72, "mid_pct": 0.96, "high_pct": 1.29}
+        lines = build_report(data, None).splitlines()
+        self.assertEqual(lines[1], "*Risk High* since Thu Dec 31, was Elevated")
+        self.assertEqual(lines[2], "1 of 2 warnings: SPY trend")
+        self.assertIn("Mon Jan 4: SPY typically moves about $7", lines[3])
+        self.assertIn("between $5 and $9", lines[3])
+        self.assertTrue(lines[4].startswith("Score 72"))
+
+    def test_fires_only_when_the_level_changed_at_the_last_close(self):
+        self.assertTrue(risk_changed(self._data(since="2026-12-31", previous="Elevated")))
+        self.assertFalse(risk_changed(self._data(since="2026-12-29", previous="Elevated")))
+        self.assertFalse(risk_changed(self._data()))
+        self.assertFalse(risk_changed(_payload()))
 
 
 class TestNoiseFraming(unittest.TestCase):
@@ -170,12 +198,12 @@ class TestSenders(unittest.TestCase):
             self.assertEqual(notify.push_report("msg"), 0)
         m.assert_not_called()   # nothing configured → no network, ever
 
-    def test_band_change_gate(self):
+    def test_risk_change_gate(self):
         with patch.dict(os.environ, {"DISCORD_WEBHOOK_URL": "https://d/hook"}):
-            with patch.object(config, "PUSH_ONLY_ON_BAND_CHANGE", True):
+            with patch.object(config, "PUSH_ONLY_ON_RISK_CHANGE", True):
                 with self._mock_urlopen():
-                    self.assertEqual(notify.push_report("msg", band_change=False), 0)
-                    self.assertEqual(notify.push_report("msg", band_change=True), 1)
+                    self.assertEqual(notify.push_report("msg", changed=False), 0)
+                    self.assertEqual(notify.push_report("msg", changed=True), 1)
 
 
 class TestJobDue(unittest.TestCase):

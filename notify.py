@@ -1,7 +1,7 @@
 """notify.py — morning push report for the Daily Push feature.
 
-Builds a one-message Markdown conditions report (score + day-over-day
-deltas, posture, pillar breakdown, data quality, near-term event risk)
+Builds a one-message Markdown conditions report (risk level, next-session
+range, score + day-over-day deltas, posture, pillar breakdown, data quality, near-term event risk)
 and sends it to any configured channel: Telegram bot API and/or Discord
 webhook. Stdlib only — no pip dependencies, plain urllib POSTs.
 
@@ -14,6 +14,7 @@ Run standalone to compute a fresh dashboard and push once:
 """
 from __future__ import annotations
 import json, logging, os, urllib.request
+from datetime import date
 
 import config
 
@@ -40,15 +41,43 @@ def band_changed(data: dict, yesterday: dict | None) -> bool:
     return bool(yesterday) and data.get("decision") != yesterday.get("decision")
 
 
+def risk_changed(data: dict) -> bool:
+    """True when the risk level changed at the last close."""
+    since = (data.get("risk_read") or {}).get("since")
+    return bool(since) and since == (data.get("as_of") or {}).get("market_data_as_of")
+
+
+def _day(iso: str) -> str:
+    d = date.fromisoformat(iso)
+    return f"{d:%a %b} {d.day}"
+
+
+def _risk_lines(data: dict) -> list[str]:
+    read = data.get("risk_read") or {}
+    if not read.get("level"):
+        return ["*Risk level: not enough data*"]
+    since = f" since {_day(read['since'])}, was {read['previous']}" if read.get("since") else ""
+    lines = [f"*Risk {read['level']}*{since}"]
+    checks = read.get("checks") or []
+    on = [c["label"] for c in checks if c["on"]]
+    lines.append(f"{len(on)} of {len(checks)} warnings" + (f": {', '.join(on)}" if on else ""))
+    rng = data.get("next_range")
+    if rng:
+        low, mid, high = (rng["spy"] * rng[k] / 100 for k in ("low_pct", "mid_pct", "high_pct"))
+        lines.append(f"{_day(rng['session'])}: SPY typically moves about ${mid:.0f} between its high "
+                     f"and low. At this VIX, half of past sessions fell between ${low:.0f} and ${high:.0f}.")
+    return lines
+
+
 def build_report(data: dict, yesterday: dict | None) -> str:
-    """Pure Markdown report: score+delta, posture, pillars, quality, events."""
+    """Pure Markdown report: risk level, score+delta, pillars, quality, events."""
     prev_total = yesterday["total"] if yesterday else None
-    date = (data.get("market_state") or {}).get("et_date", "")
-    lines = [f"*Before You Trade — {date}*"]
+    et_date = (data.get("market_state") or {}).get("et_date", "")
+    lines = [f"*Before You Trade — {et_date}*", *_risk_lines(data)]
 
     delta = _fmt_delta(data["total_score"], prev_total)
     delta_part = f" ({delta} vs prev close)" if delta else ""
-    lines.append(f"*Score {data['total_score']}*{delta_part} — {data.get('decision', '')}")
+    lines.append(f"Score {data['total_score']}{delta_part} — {data.get('decision', '')}")
     session = (data.get("as_of") or {}).get("market_data_as_of")
     if session and yesterday:
         lines.append(f"{session} vs {yesterday['date']}")
@@ -58,7 +87,7 @@ def build_report(data: dict, yesterday: dict | None) -> str:
     if (prev_total is not None
             and abs(data["total_score"] - prev_total) <= config.SCORE_NOISE_DELTA_1D
             and not band_changed(data, yesterday)):
-        lines.append(f"Δ within typical daily noise (median move ±{config.SCORE_NOISE_DELTA_1D} pts) — no posture change.")
+        lines.append(f"Δ within typical daily noise (median move ±{config.SCORE_NOISE_DELTA_1D} pts), same score band.")
 
     if band_changed(data, yesterday):
         lines.append(f"Posture change: {yesterday['decision']} → {data['decision']}")
@@ -139,12 +168,12 @@ def channels_configured() -> bool:
                 or _channel("DISCORD_WEBHOOK_URL"))
 
 
-def push_report(text: str, *, band_change: bool = True) -> int:
+def push_report(text: str, *, changed: bool = True) -> int:
     """Send to every configured channel; returns how many accepted."""
     if not channels_configured():
         return 0
-    if config.PUSH_ONLY_ON_BAND_CHANGE and not band_change:
-        logger.info("Push skipped: posture band unchanged (low-noise mode).")
+    if config.PUSH_ONLY_ON_RISK_CHANGE and not changed:
+        logger.info("Push skipped: risk level unchanged (low-noise mode).")
         return 0
     sent = 0
     if _channel("TELEGRAM_BOT_TOKEN") and _channel("TELEGRAM_CHAT_ID"):
@@ -167,7 +196,7 @@ def send_now() -> int:
         print("\n(no channel configured — set TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID "
               "or DISCORD_WEBHOOK_URL in config_local.py)")
         return 0
-    return push_report(text, band_change=band_changed(data, yday))
+    return push_report(text, changed=risk_changed(data))
 
 
 if __name__ == "__main__":

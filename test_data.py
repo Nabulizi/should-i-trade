@@ -12,7 +12,7 @@ stooq_history, cboe_vix_history, and treasury_10y_history are patched
 via unittest.mock so no network calls are made.
 """
 from __future__ import annotations
-import sys, time, unittest
+import json, sys, time, unittest
 from datetime import date, datetime, timedelta, timezone
 from unittest.mock import patch, MagicMock
 
@@ -189,6 +189,19 @@ class TestGetQuoteFallback(unittest.TestCase):
 # ═══════════════════════════════════════════════════════════════════════════
 # 3. get_history() fallback chain
 # ═══════════════════════════════════════════════════════════════════════════
+class TestHistoryDated(unittest.TestCase):
+
+    def test_dates_stay_with_their_adjusted_closes(self):
+        body = {"chart": {"result": [{"timestamp": [1798554600, 1798641000, 1798727400],
+                "indicators": {"quote": [{"close": [10.0, None, 12.0]}],
+                               "adjclose": [{"adjclose": [9.5, None, None]}]}}]}}
+        with patch("data.fetch_url", return_value=json.dumps(body)):
+            self.assertEqual([(d.isoformat(), c) for d, c in data.yf_history_dated("SPY")],
+                             [("2026-12-29", 9.5), ("2026-12-31", 12.0)])
+        with patch("data.fetch_url", side_effect=OSError):
+            self.assertEqual(data.yf_history_dated("SPY"), [])
+
+
 class TestGetHistoryFallback(unittest.TestCase):
 
     def setUp(self):
