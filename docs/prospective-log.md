@@ -4,7 +4,7 @@
 **Plan tasks:** P3-001, P3-005..P3-013 · **Decision:** D-009 (prospective
 evidence outranks retrospective tuning)
 
-Every trading day at the 16:30 ET snapshot, `forecast_log.py` appends one
+Every trading day at the 17:30 ET snapshot, `forecast_log.py` appends one
 immutable record of what the model said to `forecasts.jsonl`. Outcomes are
 computed later from the next session's OHLC and appended to
 `forecast_outcomes.jsonl`. Forecasts are never edited; `--audit` verifies
@@ -17,7 +17,7 @@ tuning can touch these numbers.
 
 | Track | Time (ET) | Status |
 |---|---|---|
-| `eod` | 16:30 close snapshot (16:05 until 2026-11-04, see below) | **Active** — the concept the 2005–2026 replay tested |
+| `eod` | 17:30 close snapshot (16:05 until 2026-11-04, 16:30 until 2026-12-31, see below) | **Active** — the concept the 2005–2026 replay tested |
 | `premarket` / `1000` / `1200` | — | Not started; separate tracks, never pooled with EOD |
 
 ## Observation time change (2026-11-04, P3-020)
@@ -28,6 +28,30 @@ an earlier run can read pre-final data: on 2026-11-02 the 16:10 run logged
 closes, so 16:30 is closer to what was tested. Outcome formulas are
 unchanged. Records before 2026-11-04 stay as written; when comparing, note
 that they may have been taken before the settle.
+
+## Observation time change (2026-12-31, P3-022)
+
+The `eod` snapshot moved from 16:30 to 17:30 ET. SPY's volume keeps filling in
+after the close, and the trend pillar scores it. Recomputing trend from final
+bars for all 60 records written so far (40 on the scheduled job, 20 on the
+server), the logged trend score was wrong in:
+
+| Recorded at | Records | Wrong |
+|---|---|---|
+| 16:06–16:19 | 19 | 6 |
+| 16:30 | 13 | 2 |
+| 16:37–17:14 | 5 | 0 |
+| 17:30 or later | 23 | 0 |
+
+On 2026-12-17 the 16:30 run logged trend 20; the final 1.25x volume made it 28.
+Records already written stay as they are.
+
+Grading also waits one more day: a bar is graded only once its own date has
+passed. 2026-12-29 was graded at 16:30 the next day as −0.887%, and the final
+close made it −0.905%. Formulas are unchanged, and existing outcomes stay.
+
+The live VIX percentile now uses 252 days, as the replay always did (it used
+332). No logged day's points change, so `model_version` stays v6.1.
 
 ## Predeclared outcome definitions (P3-005..P3-008)
 
@@ -47,7 +71,7 @@ bar's raw (unadjusted) open/high/low/close from Yahoo daily bars.
 | `large_move` | `\|next_return_pct\| ≥ 1.5%` | Event flag |
 
 **Missing-data rule:** a forecast stays ungraded until its next daily bar
-exists (weekends/holidays wait for the next trading day). Grading runs at
+exists and its date has passed (weekends/holidays wait for the next trading day). Grading runs at
 the following EOD job and via `python3 forecast_log.py --grade`.
 
 **Grading delay:** outcomes are computed no earlier than one session after
@@ -88,7 +112,7 @@ Render demo's filesystem is ephemeral** — records vanish on spin-down, so
 `/health` reports `forecast_log.persistent: false` there. A real archive
 requires running locally (launchd/cron) or attaching durable storage —
 `python3 eod_job.py` runs the snapshot + forecast + grading standalone
-(no server needed), records only from 4 to 8 PM ET on trading days, and is
+(no server needed), records only from 5:30 to 8 PM ET on trading days, and is
 idempotent, so a launchd job can fire it after the close with retries. A day
 the machine sleeps through that whole window has no record, and `--audit` shows
 the gap.
@@ -100,7 +124,7 @@ the gap.
   not a forecast.
 - `input_manifest_hash` = SHA-256 over the canonical record body;
   `python3 forecast_log.py --audit` reports tampered records, duplicates,
-  and calendar gaps (missed observations), and exits non-zero on integrity
+  and every missed trading day, and exits non-zero on integrity
   failures.
 - Model transitions are visible per record (`model_version`,
   `engine_commit`); different versions are never pooled silently (P3-017).

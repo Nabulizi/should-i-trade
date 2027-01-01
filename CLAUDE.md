@@ -51,7 +51,7 @@ server.py (ThreadingHTTPServer, port 8765)
   ├─ /api/watchlist-health → watchlist.compute_watchlist_health() [5min cache]
   ├─ /api/stream      → SSE broadcast of score updates
   └─ /health, /metrics
-  └─ daily scheduler thread: 16:30 ET close snapshot (daily_history.py),
+  └─ daily scheduler thread: 17:30 ET close snapshot (daily_history.py),
      09:00 ET push report (notify.py) — trading days only, silent no-op
      when no Telegram/Discord channel is configured
        ↕
@@ -72,7 +72,7 @@ watchlist.py  TradingView-format watchlist health scoring
 | `analysis.py` | Rule-based trading desk personas |
 | `ai_synthesis.py` | Gemini 2.5 Flash persona chain (graceful fallback to rule-based) |
 | `notify.py` | Morning push report: Markdown builder + Telegram/Discord senders (stdlib urllib) |
-| `daily_history.py` | One close snapshot per trading day (daily_history.json); feeds "Since yesterday" delta + push |
+| `daily_history.py` | One close snapshot per trading day (daily_history.json); feeds the change-since-previous-close strip + push |
 | `config.py` | All user-tunable settings: weights, TTLs, rate limits, API keys |
 | `models.py` | `Quote`, `PillarResult`, `DashboardResult` TypedDicts |
 

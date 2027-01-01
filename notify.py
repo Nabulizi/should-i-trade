@@ -49,6 +49,9 @@ def build_report(data: dict, yesterday: dict | None) -> str:
     delta = _fmt_delta(data["total_score"], prev_total)
     delta_part = f" ({delta} vs prev close)" if delta else ""
     lines.append(f"*Score {data['total_score']}*{delta_part} — {data.get('decision', '')}")
+    session = (data.get("as_of") or {}).get("market_data_as_of")
+    if session and yesterday:
+        lines.append(f"{session} vs {yesterday['date']}")
 
     # P1-031: day-over-day deltas at or below the historical median move are
     # typical noise — say so instead of presenting them as signal.
@@ -154,10 +157,10 @@ def push_report(text: str, *, band_change: bool = True) -> int:
 def send_now() -> int:
     """Compute a fresh dashboard and push the report once. Returns channels sent."""
     from scoring import compute_dashboard
-    from daily_history import yesterday_snapshot
+    from daily_history import previous_close
     from data import et_now
     data = compute_dashboard()
-    yday = yesterday_snapshot(et_now().date().isoformat())
+    yday = previous_close(data, et_now().date().isoformat())
     text = build_report(data, yday)
     print(text)
     if not channels_configured():

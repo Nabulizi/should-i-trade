@@ -116,6 +116,12 @@ def test_volatility() -> None:
     ok("VIX 40 vs history of 12s → vix_pctile == 100",
        r_pct["details"]["vix_pctile"] == 100)
 
+    # Only the last 252 bars count as "1 year", as in the replay (P1-050)
+    r_win = scoring.score_volatility(
+        {"^VIX": {"price": 20.0, "changePct": 0.0}}, [10.0] * 80 + [30.0] * 252)
+    ok("VIX percentile ignores bars older than 252 days",
+       r_win["details"]["vix_pctile"] == 0)
+
     # Short history (<20 points) → vix_pctile is None (not enough data)
     r_short = scoring.score_volatility({"^VIX": q(20.0)}, flat_closes(10, 20.0))
     ok("< 20 history points → vix_pctile is None",
@@ -596,6 +602,30 @@ def test_vix_floor_graduated() -> None:
     ok("VIX 49.9 → still in HIGH range (capped at 47)", total == 47)
 
 
+def test_pillars_keep_yesterday_when_todays_bar_is_dropped() -> None:
+    print("\n[_run_pillars — SPY bar dropped after the close]")
+    from datetime import date
+    from unittest.mock import patch
+    hist = [100.0] * 200 + [90.0]                       # last bar: yesterday
+    instruments = {"quotes": {"SPY": {"price": 80.0, "changePct": -11.0,
+                                      "trade_date": date(2026, 12, 31)}},
+                   "histories": {"SPY": hist}, "btc_closes": [], "btc_q": None,
+                   "spy_ohlcv": None, "fomc": {}, "opex": None, "season": None,
+                   "spy_last_bar_date": date(2026, 12, 30)}
+    with patch.object(scoring, "score_trend", wraps=scoring.score_trend) as spy:
+        scoring._run_pillars(instruments)
+    ok("yesterday's close kept, today's appended", spy.call_args[0][1][-2:] == [90.0, 80.0])
+
+
+def test_cap_message_is_true_below_the_cap() -> None:
+    print("\n[_apply_overrides — cap wording]")
+    pillars = {"volatility": {"details": {"vix_level": 17}},
+               "trend": {"details": {"above_200": False}}}
+    total, _, cap, reasons, *_ = scoring._apply_overrides(24, pillars, {"valid": True})
+    ok("a score of 24 is untouched", total == 24 and cap == 54)
+    ok("message doesn't claim the score was capped", "capped" not in reasons[0])
+
+
 def test_splice_live() -> None:
     print("\n[_splice_live — intraday bar splice]")
 
@@ -934,6 +964,8 @@ if __name__ == "__main__":
     test_utilities()
     test_constants()
     test_vix_floor_graduated()
+    test_pillars_keep_yesterday_when_todays_bar_is_dropped()
+    test_cap_message_is_true_below_the_cap()
     test_splice_live()
     test_run_pillars_splice_wiring()
     test_hyg_50d_wording()

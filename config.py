@@ -13,6 +13,16 @@ from __future__ import annotations
 PORT: int = 8765
 """TCP port the HTTP server listens on.  Change here if 8765 is taken."""
 
+HOST: str = "127.0.0.1"
+"""Address a local server listens on: this computer only. To open the page from
+   a phone on the same network, set HOST = "0.0.0.0" in config_local.py.
+   Ignored in production, which always listens on every interface."""
+
+DATA_DIR: str = ""
+"""Folder for daily_history.json and the forecast log. Empty means next to the
+   code. Point two checkouts at one folder (in config_local.py) so the server
+   and the scheduled EOD job share a single log instead of keeping two."""
+
 # ── Cache TTLs ────────────────────────────────────────────────────────────────
 
 DASHBOARD_TTL: int = 60
@@ -115,9 +125,10 @@ VOL_TARGET_WINDOW = 20   # trading days of realized vol
 DAILY_HISTORY_MAXLEN: int = 90
 """Trading-day close snapshots kept in daily_history.json (~4.5 months)."""
 
-EOD_SNAPSHOT_TIME_ET: str = "16:30"
+EOD_SNAPSHOT_TIME_ET: str = "17:30"
 """ET wall-clock time the end-of-day snapshot job runs (trading days only).
-After VIX settles at 16:15 ET, so the record reads final closing data (P3-020)."""
+SPY's volume keeps filling in after the close: 2 of 13 records taken at 16:30
+differed from the final trend score, 0 of 23 taken from 17:30 on (P3-022)."""
 
 PUSH_TIME_ET: str = "09:00"
 """ET wall-clock time the morning push report is sent (trading days only)."""

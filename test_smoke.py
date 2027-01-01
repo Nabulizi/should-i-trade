@@ -42,6 +42,7 @@ class TestServerSmoke(unittest.TestCase):
         cls.port = _free_port()
         env = os.environ.copy()
         env["PORT"] = str(cls.port)
+        env["DISABLE_SCHEDULER"] = "1"   # never write the real forecast log or push
         env["PYTHONPATH"] = os.path.dirname(os.path.abspath(__file__))
         cls.proc = subprocess.Popen(
             [sys.executable, "server.py"],

@@ -526,6 +526,35 @@ class TestCalendarsUseEasternDate(unittest.TestCase):
         self.assertEqual(cpi["days_until"], 1)
 
 
+class TestEarlyCloses(unittest.TestCase):
+    """P1-051: NYSE shuts at 1 PM on a few days; the page said open until 4."""
+
+    def _state(self, *when):
+        with patch("data.et_now", return_value=datetime(*when)):
+            return data.market_state()["state"]
+
+    def test_early_close_ends_the_session_at_one(self):
+        for day in ((2026, 11, 27), (2026, 12, 24), (2025, 7, 3)):
+            self.assertEqual(self._state(*day, 12, 59), "open")
+            self.assertEqual(self._state(*day, 13, 0), "afterhours")
+            self.assertEqual(self._state(*day, 17, 30), "afterhours")   # EOD record still runs
+
+    def test_other_days_close_at_four(self):
+        # Jul 3, 2026 is the observed holiday, so Jul 2 is a full day.
+        for day in ((2026, 7, 2), (2026, 11, 25), (2026, 12, 23)):
+            self.assertEqual(self._state(*day, 15, 59), "open")
+        self.assertEqual(self._state(2026, 7, 3, 12, 0), "closed")
+        self.assertEqual(self._state(2027, 12, 24, 12, 0), "closed")
+
+
+class TestFomcDates(unittest.TestCase):
+    def test_2027_matches_the_revised_fed_schedule(self):
+        # federalreserve.gov, revised 2026-11-12. October is strategy only.
+        self.assertEqual([d for d in data._FOMC_2026_2027 if d.startswith("2027")],
+                         ["2027-01-27", "2027-03-17", "2027-04-28", "2027-06-09",
+                          "2027-07-28", "2027-09-15", "2027-11-17"])
+
+
 class TestEtNow(unittest.TestCase):
     """et_now() returns DST-aware US/Eastern wall-clock time."""
 

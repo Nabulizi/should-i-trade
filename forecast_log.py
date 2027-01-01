@@ -8,7 +8,7 @@ and appended to forecast_outcomes.jsonl — forecasts are never mutated
 (P3-011). This is live out-of-sample evidence: the score gets graded by
 days it had not seen, not by retrospective tuning.
 
-MVP scope: the 16:30 ET end-of-day track only (P3-001) — the concept the
+MVP scope: the 17:30 ET end-of-day track only (P3-001) — the concept the
 2005-2026 replay actually tested. Intraday tracks (premarket/10:00/12:00)
 are separate, unstarted tracks per the plan.
 
@@ -18,9 +18,9 @@ is explicitly flagged non-persistent in /health. Run locally (launchd/cron)
 for a real archive.
 
 CLI:
-  python3 forecast_log.py            # status: counts, last date, gaps
+  python3 forecast_log.py            # status: counts, last date, missed days
   python3 forecast_log.py --grade    # grade pending forecasts (network)
-  python3 forecast_log.py --audit    # integrity: duplicates, hashes, gaps
+  python3 forecast_log.py --audit    # integrity: duplicates, hashes, missed days
 """
 
 from __future__ import annotations
@@ -32,11 +32,13 @@ import os
 import subprocess
 import time
 
+from config import DATA_DIR
+
 logger = logging.getLogger(__name__)
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-FORECAST_FILE = os.path.join(SCRIPT_DIR, "forecasts.jsonl")
-OUTCOME_FILE = os.path.join(SCRIPT_DIR, "forecast_outcomes.jsonl")
+FORECAST_FILE = os.path.join(DATA_DIR or SCRIPT_DIR, "forecasts.jsonl")
+OUTCOME_FILE = os.path.join(DATA_DIR or SCRIPT_DIR, "forecast_outcomes.jsonl")
 
 OBSERVATION_TRACK = "eod"
 
@@ -78,14 +80,14 @@ def _read_jsonl(path: str) -> list[dict]:
     except FileNotFoundError:
         return []
     except (json.JSONDecodeError, OSError) as exc:
-        logger.warning("Corrupt line in %s (%s) — loading valid prefix.", path, exc)
+        logger.warning("Corrupt line in %s (%s) — skipping unreadable lines.", path, exc)
         rows = []
         with open(path, encoding="utf-8") as f:
             for line in f:
                 try:
                     rows.append(json.loads(line))
                 except json.JSONDecodeError:
-                    break
+                    continue   # stopping here would hide, then re-log, every later day
         return rows
 
 
@@ -202,7 +204,8 @@ def compute_outcome(forecast: dict, bars: list[dict]) -> dict | None:
 
 def grade_pending(bars: list[dict] | None = None) -> int:
     """Grade every forecast that has no outcome yet and whose next bar
-    exists. Appends to OUTCOME_FILE; never touches FORECAST_FILE. Returns
+    is final. Today's bar is skipped: its close and range still move after the
+    bell, and outcomes are never rewritten (P3-022). Appends to OUTCOME_FILE; never touches FORECAST_FILE. Returns
     the number of newly graded forecasts."""
     forecasts = _read_jsonl(FORECAST_FILE)
     if not forecasts:
@@ -213,6 +216,9 @@ def grade_pending(bars: list[dict] | None = None) -> int:
     if not bars:
         logger.warning("Forecast grading: no SPY bars available.")
         return 0
+    from data import et_now
+    today = et_now().date().isoformat()
+    bars = [b for b in bars if b["date"] < today]
     done = {(o.get("model_version"), o.get("observation_track"), o.get("forecast_date"))
             for o in _read_jsonl(OUTCOME_FILE)}
     graded = 0
@@ -232,15 +238,26 @@ def grade_pending(bars: list[dict] | None = None) -> int:
 
 # ─── audit & status (P3-012, P3-013) ────────────────────────────────────────
 
+def missed_days(forecasts: list[dict]) -> list[str]:
+    """Trading days between the first and last forecast with no record."""
+    from datetime import date, timedelta
+    from data import is_trading_day
+    have = {r["forecast_date"] for r in forecasts if r.get("forecast_date")}
+    if not have:
+        return []
+    day, last, missed = date.fromisoformat(min(have)), date.fromisoformat(max(have)), []
+    while day < last:
+        if is_trading_day(day) and day.isoformat() not in have:
+            missed.append(day.isoformat())
+        day += timedelta(days=1)
+    return missed
+
+
 def audit() -> dict:
     """Integrity report: tampered records (hash mismatch), duplicate keys,
-    and calendar gaps between consecutive forecasts (> 4 calendar days —
-    long weekends are normal, longer runs mean missed observations)."""
-    from datetime import date
-
+    and every trading day since the first forecast that has no record."""
     forecasts = _read_jsonl(FORECAST_FILE)
-    tampered, dupes, gaps, seen = [], [], [], set()
-    prev_date = None
+    tampered, dupes, seen = [], [], set()
     for row in sorted(forecasts, key=lambda r: r.get("forecast_date", "")):
         fdate = row.get("forecast_date", "?")
         if row.get("input_manifest_hash") != _manifest_hash(row):
@@ -249,11 +266,6 @@ def audit() -> dict:
         if key in seen:
             dupes.append(fdate)
         seen.add(key)
-        if prev_date and fdate != "?":
-            d0, d1 = date.fromisoformat(prev_date), date.fromisoformat(fdate)
-            if (d1 - d0).days > 4:
-                gaps.append(f"{prev_date} → {fdate}")
-        prev_date = fdate if fdate != "?" else prev_date
     outcomes = _read_jsonl(OUTCOME_FILE)
     return {
         "forecasts": len(forecasts),
@@ -261,7 +273,7 @@ def audit() -> dict:
         "ungraded": len(forecasts) - len(outcomes),
         "tampered": tampered,
         "duplicates": dupes,
-        "gaps": gaps,
+        "missed_days": missed_days(forecasts),
         "ok": not tampered and not dupes,
     }
 
@@ -273,6 +285,7 @@ def status() -> dict:
         "track": OBSERVATION_TRACK,
         "count": len(forecasts),
         "last_forecast_date": forecasts[-1]["forecast_date"] if forecasts else None,
+        "missed_days": len(missed_days(forecasts)),
         "min_sample_for_display": MIN_SAMPLE_FOR_DISPLAY,
     }
 
@@ -289,5 +302,5 @@ if __name__ == "__main__":
         sys.exit(0 if report["ok"] else 1)
     else:
         print(json.dumps({**status(), **{k: v for k, v in audit().items()
-                                         if k in ("outcomes", "ungraded", "gaps")}},
+                                         if k in ("outcomes", "ungraded", "missed_days")}},
                          indent=2))

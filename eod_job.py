@@ -2,7 +2,7 @@
 """
 eod_job.py — standalone end-of-day snapshot + forecast + grading.
 
-Runs the same work as the server's 16:30 ET scheduler job, without needing
+Runs the same work as the server's 17:30 ET scheduler job, without needing
 the server to be up: records the daily close snapshot (daily_history.json),
 appends the day's immutable forecast record (forecasts.jsonl, P3-001), and
 grades any pending forecasts whose next session has completed.
@@ -12,7 +12,7 @@ day. Safe by construction:
   - it only records in after-hours (4-8 PM ET on a trading day); anything else
     is a no-op, so a job launchd fires late on wake can't log a mid-session
     reading as that day's end-of-day forecast; before EOD_SNAPSHOT_TIME_ET it
-    also waits, since VIX settles at 16:15 ET
+    also waits, since SPY's volume is still filling in (P3-022)
   - every write is idempotent (same-date replace / one record per day),
     so overlapping with a running server or a retry run is harmless
   - invalid data quality records nothing (a disabled reading is not a

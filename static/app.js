@@ -2,6 +2,7 @@ const $ = id => document.getElementById(id);
 // Safe HTML escaper — used wherever backend strings go into innerHTML
 const esc = s => { const d = document.createElement('div'); d.textContent = String(s ?? ''); return d.innerHTML; };
 const AUTO_REFRESH_MS = 5 * 60 * 1000;   // 5 minutes
+const STALE_RETRY_MS = 15 * 1000;        // the event stream usually reloads the page first
 let _lastData = null;
 let _nextRefreshAt = 0;
 
@@ -95,7 +96,7 @@ const LABEL_HELP = {
   'SPY vs averages': 'SPY is the ETF that tracks the S&amp;P 500. The 50-day and 200-day are its average closing prices over those periods, common reads of medium and long-term trend.',
   Regime: 'Where SPY sits against its 20, 50 and 200-day averages: Uptrend, Recovering, Mixed or Downtrend.',
   'RSI(14)': 'How fast price has moved over 14 days, from 0 to 100. Above 70 is often called overbought, below 30 oversold.',
-  'ATH Dist': "How far SPY is from its all-time high.",
+  'From 1-year high': "How far SPY is below its highest close of the past year.",
   'Mkt Character': "How SPY has been trading. ATR is its average daily range as a share of price.",
   'MACD(12,26,9)': 'A trend read from the gap between two moving averages, compared with a smoothed signal line.',
   'Sectors +': 'How many of the 11 S&amp;P 500 sectors rose on the day.',
@@ -692,7 +693,7 @@ function mrow(key, val, tagLabel, tagCol, src, hint = '') {
 }
 
 
-// ── "Since yesterday" strip — day-over-day delta vs previous close ───────
+// ── Day-over-day strip: change since the previous close ─────────────────
 function renderYesterdayStrip(d) {
   const y = d.yesterday;
   if (!y || !y.pillars) return '';
@@ -707,7 +708,7 @@ function renderYesterdayStrip(d) {
     .join('');
   const band = y.decision && y.decision !== d.decision
     ? `<span class="y-band">${esc(y.decision)} → ${esc(d.decision)}</span>` : '';
-  return `<span class="y-label">Since yesterday <span class="y-date">(${esc(y.date)})</span></span>
+  return `<span class="y-label">Since the <span class="y-date">${esc(y.date)}</span> close</span>
     <span class="y-total">Score ${delta(d.total_score, y.total)}</span>
     ${band}${pillars}`;
 }
@@ -754,7 +755,7 @@ function renderPillars(d) {
         return [
           mrow('QQQ',  v.qqq_price ? `$${v.qqq_price}` : '—', chgStr(v.qqq_change_pct ?? 0), v.qqq_change_pct >= 0 ? 'green' : 'red'),
           mrow('RSI(14)', v.rsi14 ?? '—', null),
-          mrow('ATH Dist', (v.ath_dist >= 0 ? '+' : '') + (v.ath_dist ?? 0) + '%', null),
+          mrow('From 1-year high', (v.ath_dist >= 0 ? '+' : '') + (v.ath_dist ?? 0) + '%', null),
           mrow('SPY Volume', v.vol_ratio != null ? `${v.vol_ratio}x avg` : '—', v.vol_label, v.vol_color),
           mrow('Mkt Character', v.char_atr_pct != null ? `ATR ${v.char_atr_pct}%` : '—', v.char_label, v.char_color),
           mrow('MACD(12,26,9)', v.macd_line != null ? `${v.macd_line} / Sig ${v.macd_signal}` : '—', v.macd_label, v.macd_color),
@@ -1330,7 +1331,7 @@ function drawSparkline() {
     const pts = vals.map((v, i) => `${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`).join(' ');
     const isTotal = key === 'total';
     const last = vals[vals.length - 1];
-    const col = isTotal ? (last >= 80 ? 'var(--green)' : last >= 60 ? 'var(--yellow)' : 'var(--red)') : SPARK_COLORS[key];
+    const col = isTotal ? scoreColor(last) : SPARK_COLORS[key];
     svgContent += `<polyline points="${pts}" fill="none" stroke="${col}" stroke-width="${isTotal ? 1.6 : 1}" stroke-dasharray="${isTotal ? 'none' : '3,2'}" opacity="${isTotal ? 1 : 0.75}"/>`;
     if (isTotal) {
       const lx = xOf(n - 1).toFixed(1);
@@ -1409,7 +1410,7 @@ async function runRoundtable(auto=false, useAi=false) {
     if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
     const data = await res.json();
     if (data.error) throw new Error(data.error);
-    if (useAi && data.ai_used === false) _showToast('AI quota exhausted — showing rule-based analysis. Resets at midnight.', 'warn');
+    if (useAi && data.ai_used === false) _showToast('AI read unavailable, so this is the rule-based read.', 'warn');
     else if (useAi && data.ai_used)      _showToast('AI analysis complete', 'ok');
     renderRoundtable(data.personas || [], data);
   } catch(e) {
@@ -1586,10 +1587,9 @@ async function load(isManual = false) {
 
     renderSparkline();
     if ((isManual || isFirst) && _sectionExpanded('watchlist')) loadWatchlistHealth();
-    _nextRefreshAt = raw.stale ? 0 : Date.now() + AUTO_REFRESH_MS;
+    _nextRefreshAt = Date.now() + refreshDelay(raw);
 
-    // Fire alert if score zone changed since last load
-    _maybeAlert(raw.total_score, raw.decision);
+    _maybeAlert(raw);
 
     if ((isManual || isFirst) && _sectionExpanded('roundtable')) {
       setTimeout(() => runRoundtable(true), 400);
@@ -1608,6 +1608,10 @@ async function load(isManual = false) {
 }
 
 /* ── AUTO-REFRESH + COUNTDOWN ──────────────────────────── */
+// Always a positive delay: relying on the event stream after a stale reply
+// left the page frozen whenever that stream was blocked.
+function refreshDelay(raw) { return raw.stale ? STALE_RETRY_MS : AUTO_REFRESH_MS; }
+
 function tickCountdown() {
   const cdEl = $('countdown');
   if (!_nextRefreshAt) { if (cdEl) cdEl.textContent = ''; return; }
@@ -1625,18 +1629,15 @@ function tickCountdown() {
 setInterval(tickCountdown, 1000);
 
 /* ── SCORE ZONE ALERTS ─────────────────────────────────────── */
-// Maps a score to one of 5 named zones. Fires a desktop notification only
-// when the zone changes (not on every score tick), to avoid alert fatigue.
+// Fires a desktop notification only when the displayed band changes (not on
+// every score tick), to avoid alert fatigue.
 let _alertsEnabled = false;
 let _lastAlertZone = null;
 
-function _scoreZone(score) {
-  if (score === null || score === undefined) return null;
-  if (score >= 85) return 'RISK-ON';
-  if (score >= 70) return 'CONSTRUCTIVE';
-  if (score >= 55) return 'SELECTIVE';
-  if (score >= 40) return 'DE-RISK';
-  return 'RISK-OFF';
+function _alertZone(d) {
+  // The displayed band, so alerts share its boundary buffer. No band during an
+  // outage: the payload's score is 0 then, which is not a RISK-OFF reading.
+  return !d || d.data_quality?.valid === false ? null : d.decision;
 }
 
 function _updateAlertBtn() {
@@ -1660,15 +1661,16 @@ async function toggleAlerts() {
       return;
     }
     _alertsEnabled = true;
+    _lastAlertZone = _alertZone(_lastData);
   } else {
     _alertsEnabled = false;
   }
   _updateAlertBtn();
 }
 
-function _maybeAlert(score, decision) {
+function _maybeAlert(d) {
   if (!_alertsEnabled) return;
-  const zone = _scoreZone(score);
+  const zone = _alertZone(d);
   if (!zone || zone === _lastAlertZone) return;
   const prev = _lastAlertZone;
   _lastAlertZone = zone;
@@ -1679,7 +1681,7 @@ function _maybeAlert(score, decision) {
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><text y="26" font-size="28">${emoji}</text></svg>`
   );
   new Notification(`Before You Trade → ${zone}`, {
-    body: `Score ${score} • ${decision || zone}\nWas: ${prev}`,
+    body: `Score ${d.total_score}\nWas: ${prev}`,
     icon: `data:image/svg+xml,${iconSvg}`,
     tag:  'sit-score-alert',  // collapses duplicate rapid flips
   });
@@ -1696,14 +1698,7 @@ function connectSSE() {
   if (!window.EventSource) return;   // browser doesn't support SSE
   _sseSource = new EventSource('/api/stream');
 
-  _sseSource.addEventListener('dashboard', (e) => {
-    try {
-      const msg = JSON.parse(e.data || '{}');
-      // Eagerly update our zone baseline from server-known previous score
-      if (_lastAlertZone === null && msg.previous_score != null) {
-        _lastAlertZone = _scoreZone(msg.previous_score);
-      }
-    } catch {}
+  _sseSource.addEventListener('dashboard', () => {
     // Only trigger if not already mid-refresh and countdown isn't imminent (< 3s)
     const left = _nextRefreshAt ? Math.max(0, _nextRefreshAt - Date.now()) : Infinity;
     if (left > 3000) load(false);
@@ -1810,6 +1805,8 @@ export {
   loadVolTarget,
   reliabilityLine,
   asOfLine,
+  refreshDelay,
+  _alertZone as alertZone,
   renderYesterdayStrip,
   buildLiquidityChips,
   buildCreditChips,

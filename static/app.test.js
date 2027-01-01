@@ -838,7 +838,7 @@ describe('loadVolTarget (P1-009)', () => {
 });
 
 // ── renderYesterdayStrip ──────────────────────────────────────────────────
-import { renderYesterdayStrip } from './app.js';
+import { renderYesterdayStrip, refreshDelay, alertZone } from './app.js';
 
 describe('renderYesterdayStrip', () => {
   const d = {
@@ -860,6 +860,7 @@ describe('renderYesterdayStrip', () => {
     expect(html).toContain('CONSTRUCTIVE');
     expect(html).toContain('Trend');
     expect(html).toContain('2026-07-03');
+    expect(html).not.toContain('yesterday');   // on weekends it is not yesterday
   });
 
   it('returns empty string when no yesterday snapshot', () => {
@@ -944,5 +945,23 @@ describe('roundtableProvenance (P1-024)', () => {
   it('returns empty string for legacy payloads without provenance', () => {
     expect(roundtableProvenance({})).toBe('');
     expect(roundtableProvenance(null)).toBe('');
+  });
+});
+
+describe('refreshDelay (P1-047)', () => {
+  it('retries soon after a stale reply, without needing the event stream', () => {
+    expect(refreshDelay({ stale: true })).toBe(15000);
+    expect(refreshDelay({ stale: false })).toBe(300000);
+  });
+});
+
+describe('alertZone (P1-048)', () => {
+  it('has no zone during an outage, when the payload score is 0', () => {
+    expect(alertZone({ total_score: 0, decision: 'DATA UNAVAILABLE', data_quality: { valid: false } })).toBeNull();
+    expect(alertZone(null)).toBeNull();
+  });
+
+  it('uses the displayed band, which has the boundary buffer', () => {
+    expect(alertZone({ total_score: 54, decision: 'SELECTIVE', data_quality: { valid: true } })).toBe('SELECTIVE');
   });
 });

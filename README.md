@@ -267,6 +267,8 @@ All user-tunable settings live in **`config.py`** — edit that file instead of 
 # config.py
 
 PORT           = 8765   # listening port
+HOST           = "127.0.0.1"  # this computer only; "0.0.0.0" opens it to your network
+DATA_DIR       = ""     # folder for the daily history and forecast log ("" = next to the code)
 DASHBOARD_TTL  = 60     # seconds between full market-data refreshes
 WATCHLIST_TTL  = 300    # seconds between watchlist recomputes
 HISTORY_MAXLEN = 144    # max sparkline snapshots (~12 h at 5-min intervals)
@@ -299,11 +301,12 @@ The `GEMINI_API_KEY` environment variable still takes priority over both files.
 ## Daily Push Report
 
 Every trading morning at **09:00 ET** the server can push a one-message
-conditions report — score with delta vs yesterday's close, posture band (and
+conditions report — score with delta vs the previous close, posture band (and
 any band change), per-pillar deltas, data-quality state, and near-term
 econ/FOMC events — to Telegram and/or Discord. A close snapshot is recorded
-at **16:30 ET** each trading day (`daily_history.json`, git-ignored) and also
-powers the "Since yesterday" strip on the dashboard.
+at **17:30 ET** each trading day (`daily_history.json`, git-ignored) and also
+powers the "Since the … close" strip on the dashboard. The push compares the
+last close with the one before it, since prices at 09:00 are still that close.
 
 **Disabled by default** — with no channel configured, nothing is sent and
 nothing changes. Weekends and NYSE holidays are skipped automatically.
@@ -400,7 +403,7 @@ and generated report all tell the same story.
 - `history.json` is auto-created at runtime and excluded from version control (see `.gitignore`). It stores up to 144 snapshots (~12 hours at 5-minute intervals) for the sparkline chart.
 - The server uses a `ThreadingHTTPServer` so parallel browser tabs don't each trigger separate full data fetches — the 60-second cache handles that.
 - The roundtable analysis is fully rule-based (deterministic) — no LLM or external AI API is used.
-- Path traversal is blocked at the file-serving layer: requests for any file outside the project directory return `403 Forbidden`.
+- Only the pages, `static/` and `assets/` are served as files. Everything else in the project folder (logs, the forecast log, `.git`, `config_local.py`) returns `404`, and a local server listens on this computer only unless you change `HOST`.
 
 ---
 
