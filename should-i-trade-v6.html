@@ -234,11 +234,17 @@
 <div class="settings-overlay" id="settings-overlay" onclick="closeSettingsOnOverlay(event)" aria-hidden="true">
   <div class="settings-drawer" role="dialog" aria-modal="true" aria-labelledby="settings-title" tabindex="-1">
     <div class="settings-title">
-      <span id="settings-title">Score settings</span>
+      <span id="settings-title">Settings</span>
       <button class="btn settings-close" onclick="toggleSettings()" aria-label="Close settings">Close</button>
     </div>
 
     <div class="settings-section">
+      <div class="settings-section-title">Risk alerts</div>
+      <button class="btn" id="alert-btn" onclick="toggleAlerts()" aria-pressed="false" style="width:100%;justify-content:center">Risk alerts: off</button>
+      <div class="settings-info">Shows a desktop notification when the risk level changes, while this page is open in a tab.</div>
+    </div>
+
+    <div class="settings-section" style="border-top:1px solid var(--border);padding-top:16px;">
       <div class="settings-section-title">Pillar Weights (must sum to 100)</div>
       <div class="weight-slider-row">
         <div class="weight-slider-label"><span>Volatility</span><span id="wlbl-v">15%</span></div>
@@ -288,7 +294,7 @@
         <span style="font-size:16px;font-weight:800;font-family:'Fira Code',monospace;" id="total-score-bottom">—</span>
       </div>
       <div id="weight-scenario-note" style="display:none;margin-top:6px;font-size:10px;color:var(--muted);line-height:1.6;">
-        What-if only. The hero decision, alerts, conflicts, history, and roundtable use backend weights.
+        What-if only. The risk level, score, conflicts, history, and roundtable use backend weights.
       </div>
       <div style="margin-top:10px;font-size:10px;color:var(--muted);line-height:1.9;">
         <span style="color:var(--green);">●</span> 85+: RISK-ON — strongest conditions<br>

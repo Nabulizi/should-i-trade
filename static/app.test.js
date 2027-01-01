@@ -57,6 +57,26 @@ describe('riskLineHtml', () => {
     expect(html).not.toMatch(/>(On|Off)</);
   });
 
+  it('says when the level began and what it was before (P1-054)', () => {
+    const d = read('High');
+    Object.assign(d.risk_read, { since: '2026-12-31', previous: 'Elevated' });
+    expect(riskLineHtml(d)).toContain('since Dec 31, was Elevated');
+    expect(riskLineHtml(read('High'))).not.toContain('since');
+  });
+
+  it('gives the next session a typical move in dollars, and no direction (P1-056)', () => {
+    const next_range = { session: '2027-01-04', vix: 17.69, spy: 723.41, low_pct: 0.72, mid_pct: 0.96, high_pct: 1.29 };
+    const html = riskLineHtml(read('High', checks, { next_range, as_of: { session: 'afterhours' } }));
+    expect(html).toContain('Next session, Mon, Jan 4');
+    expect(html).toContain('<strong>$7</strong>');
+    expect(html).toContain('between $5 and $9 (0.7–1.3%)');
+    expect(html).toContain('not which way');
+    expect(html).not.toContain('often been bigger');
+    expect(riskLineHtml(read('High', checks, { next_range, as_of: { session: 'open' } }))).toContain("Today's session");
+    expect(riskLineHtml(read('High', checks, { next_range: { ...next_range, vix: 41 } }))).toContain('often been bigger');
+    expect(riskLineHtml(read('High', checks, { next_range: null }))).not.toContain('risk-next');
+  });
+
   it('counts the warnings and says how the count sets the level', () => {
     const html = riskLineHtml(read('Elevated'));
     expect(html).toContain('2 of 3 warnings');
@@ -838,7 +858,7 @@ describe('loadVolTarget (P1-009)', () => {
 });
 
 // ── renderYesterdayStrip ──────────────────────────────────────────────────
-import { renderYesterdayStrip, refreshDelay, alertZone } from './app.js';
+import { renderYesterdayStrip, refreshDelay, alertLevel } from './app.js';
 
 describe('renderYesterdayStrip', () => {
   const d = {
@@ -955,13 +975,14 @@ describe('refreshDelay (P1-047)', () => {
   });
 });
 
-describe('alertZone (P1-048)', () => {
-  it('has no zone during an outage, when the payload score is 0', () => {
-    expect(alertZone({ total_score: 0, decision: 'DATA UNAVAILABLE', data_quality: { valid: false } })).toBeNull();
-    expect(alertZone(null)).toBeNull();
+describe('alertLevel (P1-048, P1-055)', () => {
+  it('has no level during an outage or with missing inputs', () => {
+    expect(alertLevel({ risk_read: { level: 'High' }, data_quality: { valid: false } })).toBeNull();
+    expect(alertLevel({ risk_read: { level: null }, data_quality: { valid: true } })).toBeNull();
+    expect(alertLevel(null)).toBeNull();
   });
 
-  it('uses the displayed band, which has the boundary buffer', () => {
-    expect(alertZone({ total_score: 54, decision: 'SELECTIVE', data_quality: { valid: true } })).toBe('SELECTIVE');
+  it('follows the risk level, not the score band', () => {
+    expect(alertLevel({ decision: 'SELECTIVE', risk_read: { level: 'High' }, data_quality: { valid: true } })).toBe('High');
   });
 });

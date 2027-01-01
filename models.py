@@ -160,13 +160,30 @@ class Liquidity(TypedDict, total=False):
     context_only: bool
 
 
-class RiskRead(TypedDict):
+class NextRange(TypedDict):
+    """SPY's typical high-to-low move for one session, scaled to VIX
+    (scoring.next_session_range). Display only."""
+
+    session: str                # ISO date the range is for
+    vix: float                  # last close's VIX
+    spy: float                  # last close's SPY, for dollar amounts
+    low_pct: float              # a quarter of past sessions moved less
+    mid_pct: float
+    high_pct: float             # a quarter moved more
+
+
+class _RiskReadRequired(TypedDict):
     """Plain risk read from three flags (scoring.risk_level). Display only."""
 
     level: str | None           # Normal | Elevated | High | None (missing input)
     color: str
     flags: list[str]
     checks: list[dict[str, Any]]
+
+
+class RiskRead(_RiskReadRequired, total=False):
+    since: str                  # ISO date the current level began
+    previous: str               # the level before it
 
 
 class FearGreed(TypedDict, total=False):
@@ -306,6 +323,7 @@ class _DashboardResultRequired(TypedDict):
     spy_streak: SpyStreak
     vol_target: VolTargetInfo | None
     risk_read: RiskRead
+    next_range: NextRange | None
     timestamp: str
     as_of: AsOf
     reliability: Reliability

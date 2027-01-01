@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import sys
 import unittest
+from datetime import date, timedelta
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -166,6 +167,48 @@ class TestDashboardContracts(unittest.TestCase):
         self.assertEqual(checks[1]["detail"], "Below its 50-day average")
         self.assertEqual(checks[2]["detail"], "HYG at or above its 50-day average")
         self.assertEqual(scoring.risk_level(None, True, False)["checks"], [])
+
+    def _dated(self, closes):
+        return [(date(2026, 1, 1) + timedelta(days=i), c) for i, c in enumerate(closes)]
+
+    def test_risk_since_finds_when_the_level_began(self):
+        # 100 quiet rising days, then SPY drops under its 50-day average for 3 closes.
+        spy = self._dated([100 + i * 0.1 for i in range(100)] + [104, 104.1, 104.2])
+        hyg = self._dated([80 + i * 0.01 for i in range(103)])
+        session = spy[-1][0] + timedelta(days=1)
+        level = scoring.risk_level_from_closes([c for _, c in spy[-50:]], [c for _, c in hyg[-50:]])["level"]
+        self.assertEqual(level, "Elevated")
+        self.assertEqual(scoring.risk_since("Elevated", session, spy, hyg),
+                         {"since": spy[100][0].isoformat(), "previous": "Normal"})
+        # A level reached only today starts today.
+        self.assertEqual(scoring.risk_since("High", session, spy, hyg),
+                         {"since": session.isoformat(), "previous": "Elevated"})
+        # The session's own bar is not history, and unknown stays unknown.
+        self.assertEqual(scoring.risk_since("Elevated", spy[100][0], spy, hyg),
+                         {"since": spy[100][0].isoformat(), "previous": "Normal"})
+        self.assertEqual(scoring.risk_since("Normal", spy[99][0], spy, hyg), {})
+        self.assertEqual(scoring.risk_since(None, session, spy, hyg), {})
+        self.assertEqual(scoring.risk_since("High", session, [], []), {})
+
+    def test_next_range_uses_the_last_close_and_the_right_session(self):
+        def q(day, price, prev):
+            return {"trade_date": day, "price": price, "prevClose": prev}
+        wed, thu, mon = date(2026, 12, 30), date(2026, 12, 31), date(2027, 1, 4)
+        rng = scoring.next_session_range
+        # After Thursday's close, with New Year's Day ahead: Monday.
+        after = rng(q(thu, 700, 690), q(thu, 20, 25), False, thu)
+        self.assertEqual((after["session"], after["spy"], after["vix"]), ("2027-01-04", 700, 20))
+        self.assertEqual((after["low_pct"], after["mid_pct"], after["high_pct"]), (0.81, 1.08, 1.46))
+        # Before the open VIX already trades, so its previous close is the reading.
+        pre = rng(q(thu, 700, 690), q(mon, 30, 20), False, mon)
+        self.assertEqual((pre["session"], pre["spy"], pre["vix"]), ("2027-01-04", 700, 20))
+        # While stocks trade, both use the previous close.
+        live = rng(q(mon, 650, 700), q(mon, 30, 20), True, mon)
+        self.assertEqual((live["session"], live["spy"], live["vix"]), ("2027-01-04", 700, 20))
+        # Just after the bell SPY can still carry yesterday's trade.
+        self.assertEqual(rng(q(wed, 690, 680), q(wed, 25, 24), True, thu)["session"], "2026-12-31")
+        self.assertIsNone(rng(None, q(thu, 20, 25), False, thu))
+        self.assertIsNone(rng({"price": 700}, q(thu, 20, 25), False, thu))
 
     def test_risk_level_refuses_to_guess_without_all_inputs(self):
         for args in ((None, False, False), (12.0, None, False), (12.0, False, None)):

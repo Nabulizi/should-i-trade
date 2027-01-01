@@ -686,7 +686,7 @@ def _run_due_jobs(last_fired: dict) -> None:
         last_fired["push"] = today
         yday = previous_close(data, today)
         sent = notify.push_report(notify.build_report(data, yday),
-                                  band_change=notify.band_changed(data, yday))
+                                  changed=notify.risk_changed(data))
         logger.info("Morning push: %d channel(s) delivered", sent)
 
 

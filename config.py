@@ -133,11 +133,10 @@ differed from the final trend score, 0 of 23 taken from 17:30 on (P3-022)."""
 PUSH_TIME_ET: str = "09:00"
 """ET wall-clock time the morning push report is sent (trading days only)."""
 
-PUSH_ONLY_ON_BAND_CHANGE: bool = True
-"""When True (default since P1-029), the morning push is sent only if the
-   posture band changed vs the previous close. Integer score wiggles are
-   mostly noise (see SCORE_NOISE_DELTA_1D); a daily push on every wiggle
-   trains reaction to noise. Set False for a push every trading morning."""
+PUSH_ONLY_ON_RISK_CHANGE: bool = True
+"""When True, the morning push is sent only if the risk level changed at the
+   last close: about 23 times a year in the replay, against about 165 for the
+   score's bands (P1-055). Set False for a push every trading morning."""
 
 # ── Band Hysteresis & Noise Thresholds (P1-030/P1-031) ───────────────────────
 

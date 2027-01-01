@@ -167,6 +167,22 @@ def yf_history(symbol: str, days: int = 220) -> list[float]:
         return []
 
 
+def yf_history_dated(symbol: str, days: int = 220) -> list[tuple[date, float]]:
+    """yf_history with each close's date (same URL — cache hit). [] on failure."""
+    period = "1y" if days <= 252 else "2y"
+    url = (f"https://query1.finance.yahoo.com/v8/finance/chart/{_yf_sym(symbol)}"
+           f"?interval=1d&range={period}&includePrePost=false")
+    try:
+        result = json.loads(fetch_url(url, cache_secs=300))["chart"]["result"][0]
+        raw = result["indicators"]["quote"][0]["close"]
+        adj = (result["indicators"].get("adjclose") or [{}])[0].get("adjclose") or raw
+        return [(datetime.fromtimestamp(t, tz=timezone.utc).date(), r if a is None else a)
+                for t, r, a in zip(result["timestamp"], raw, adj)
+                if a is not None or r is not None]
+    except Exception:
+        return []
+
+
 def yf_ohlcv(symbol: str, days: int = 220) -> dict:
     """Fetch daily OHLCV from Yahoo (same URL as yf_history — cache hit).
     Returns {closes, volumes, highs, lows} as aligned lists, empty on failure."""
@@ -1014,6 +1030,13 @@ def _nyse_holidays(y: int) -> set:
 
 def is_trading_day(d: date) -> bool:
     return d.weekday() < 5 and d not in _nyse_holidays(d.year)
+
+
+def next_trading_day(d: date) -> date:
+    d += timedelta(days=1)
+    while not is_trading_day(d):
+        d += timedelta(days=1)
+    return d
 
 
 def is_early_close(d: date) -> bool:

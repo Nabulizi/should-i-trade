@@ -99,6 +99,10 @@
   .risk-score-line { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; }
   .risk-score-value { color: var(--text); font-size: 24px; font-weight: 600; line-height: 1.2; }
   .risk-score-band { color: var(--muted2); font-size: 13px; }
+  .risk-since { font-family: var(--sans, inherit); font-size: 13px; color: var(--muted2); white-space: nowrap; }
+  .risk-next { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); color: var(--muted2); font-size: 14px; line-height: 1.45; }
+  .risk-next strong { color: var(--text); font-weight: 600; }
+  .risk-next strong:first-child { margin-right: 6px; }
   .risk-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 20px; margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; }
   .risk-foot a { color: inherit; }
   .risk-foot .dc-asof { font-size: 12px; letter-spacing: 0; }

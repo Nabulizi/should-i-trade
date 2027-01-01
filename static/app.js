@@ -198,6 +198,21 @@ function onHintKey(event) {
   if (event.key === 'Escape') closeHints();
 }
 
+function dayLabel(iso, weekday = true) {
+  const date = new Date(`${iso}T12:00:00`);
+  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(weekday && { weekday: 'short' }) });
+}
+
+// SPY's typical move for one session (scoring.next_session_range). Size, never direction.
+function nextRangeHtml(r, session) {
+  if (!r) return '';
+  const usd = pct => `$${(r.spy * pct / 100).toFixed(0)}`;
+  const name = session === 'open' ? "Today's session" : `Next session, ${dayLabel(r.session)}`;
+  const caution = r.vix >= 35 ? ' At a VIX this high, moves have often been bigger.' : '';
+  return `<p class="risk-next"><strong>${esc(name)}</strong> SPY typically moves about <strong>${usd(r.mid_pct)}</strong> between its high and low.
+    With VIX at ${r.vix.toFixed(1)}, half of past sessions fell between ${usd(r.low_pct)} and ${usd(r.high_pct)} (${r.low_pct.toFixed(1)}–${r.high_pct.toFixed(1)}%).${caution} How far, not which way.</p>`;
+}
+
 function riskLineHtml(d) {
   const invalid = d?.data_quality?.valid === false;
   const read = d?.risk_read;
@@ -228,7 +243,7 @@ function riskLineHtml(d) {
   return `<div class="risk-top">
       <div class="risk-zone risk-summary">
         <div class="risk-kicker">Risk today</div>
-        <div class="risk-level">${esc(read.level)}</div>
+        <div class="risk-level">${esc(read.level)}${read.since ? ` <span class="risk-since">since ${esc(dayLabel(read.since, false))}, was ${esc(read.previous)}</span>` : ''}</div>
         <div class="risk-scale" role="img" aria-label="Risk level ${esc(read.level)}, ${current?.ordinal || 'unknown'} of three">${steps}</div>
         <p class="risk-history">How often SPY fell 10% or more within 3 months after past days at each level, 2007–2026. Based on past data, not a forecast.</p>
       </div>
@@ -239,6 +254,7 @@ function riskLineHtml(d) {
       </div>
       ${score}
     </div>
+    ${nextRangeHtml(d.next_range, d.as_of?.session)}
     <div class="risk-foot">
       ${asOfLine(d.as_of)}
       ${coverage != null ? `<div>${coverage >= 100 ? 'All data loaded' : `${Math.round(coverage)}% of data loaded`}${d.timestamp ? `, as of ${esc(d.timestamp)}` : ''}</div>` : ''}
@@ -1628,24 +1644,23 @@ function tickCountdown() {
 }
 setInterval(tickCountdown, 1000);
 
-/* ── SCORE ZONE ALERTS ─────────────────────────────────────── */
-// Fires a desktop notification only when the displayed band changes (not on
-// every score tick), to avoid alert fatigue.
+/* ── RISK LEVEL ALERTS ─────────────────────────────────────── */
+// Fires a desktop notification only when the risk level changes. The score's
+// band changes on about two days in three, which is mostly noise.
 let _alertsEnabled = false;
-let _lastAlertZone = null;
+let _lastAlertLevel = null;
 
-function _alertZone(d) {
-  // The displayed band, so alerts share its boundary buffer. No band during an
-  // outage: the payload's score is 0 then, which is not a RISK-OFF reading.
-  return !d || d.data_quality?.valid === false ? null : d.decision;
+function _alertLevel(d) {
+  // No level during an outage, so missing data never looks like a change.
+  return !d || d.data_quality?.valid === false ? null : d.risk_read?.level ?? null;
 }
 
 function _updateAlertBtn() {
   const btn = $('alert-btn');
   if (!btn) return;
   btn.style.opacity = _alertsEnabled ? '1' : '0.45';
-  btn.title = _alertsEnabled ? 'Alerts ON — click to disable' : 'Score zone change notifications (click to enable)';
-  btn.textContent = `Score alerts: ${_alertsEnabled ? 'on' : 'off'}`;
+  btn.title = _alertsEnabled ? 'Alerts ON — click to disable' : 'Notify me when the risk level changes (click to enable)';
+  btn.textContent = `Risk alerts: ${_alertsEnabled ? 'on' : 'off'}`;
   btn.setAttribute('aria-pressed', _alertsEnabled ? 'true' : 'false');
 }
 
@@ -1661,29 +1676,36 @@ async function toggleAlerts() {
       return;
     }
     _alertsEnabled = true;
-    _lastAlertZone = _alertZone(_lastData);
+    _lastAlertLevel = _alertLevel(_lastData);
   } else {
     _alertsEnabled = false;
   }
+  localStorage.setItem('risk-alerts', _alertsEnabled ? 'on' : 'off');
+  _updateAlertBtn();
+}
+
+function restoreAlerts() {
+  _alertsEnabled = localStorage.getItem('risk-alerts') === 'on'
+    && 'Notification' in window && Notification.permission === 'granted';
   _updateAlertBtn();
 }
 
 function _maybeAlert(d) {
   if (!_alertsEnabled) return;
-  const zone = _alertZone(d);
-  if (!zone || zone === _lastAlertZone) return;
-  const prev = _lastAlertZone;
-  _lastAlertZone = zone;
+  const level = _alertLevel(d);
+  if (!level || level === _lastAlertLevel) return;
+  const prev = _lastAlertLevel;
+  _lastAlertLevel = level;
   if (prev === null) return;   // suppress on first load — no "change" yet
-  const emoji = zone === 'RISK-ON' ? '🟢' : zone === 'CONSTRUCTIVE' ? '🟩' :
-                zone === 'SELECTIVE'    ? '🟡' : zone === 'DE-RISK'  ? '🟠' : '🔴';
+  const emoji = level === 'Normal' ? '🟢' : level === 'Elevated' ? '🟠' : '🔴';
+  const on = (d.risk_read.checks || []).filter(c => c.on).map(c => c.label);
   const iconSvg = encodeURIComponent(
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><text y="26" font-size="28">${emoji}</text></svg>`
   );
-  new Notification(`Before You Trade → ${zone}`, {
-    body: `Score ${d.total_score}\nWas: ${prev}`,
+  new Notification(`Risk today: ${level}`, {
+    body: `Was: ${prev}\nWarnings: ${on.join(', ') || 'none'}`,
     icon: `data:image/svg+xml,${iconSvg}`,
-    tag:  'sit-score-alert',  // collapses duplicate rapid flips
+    tag:  'sit-risk-alert',  // collapses duplicate rapid flips
   });
 }
 
@@ -1759,6 +1781,7 @@ if (!globalThis.__TESTING__) {
   initTheme();
   initWatchlistDropdown();
   connectSSE();
+  restoreAlerts();
 
   document.addEventListener('keydown', e => {
     const settingsOpen = $('settings-overlay').classList.contains('open');
@@ -1806,7 +1829,7 @@ export {
   reliabilityLine,
   asOfLine,
   refreshDelay,
-  _alertZone as alertZone,
+  _alertLevel as alertLevel,
   renderYesterdayStrip,
   buildLiquidityChips,
   buildCreditChips,
