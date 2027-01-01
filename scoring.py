@@ -506,7 +506,9 @@ def score_volatility(quotes: dict, vix_closes: list[float]) -> PillarResult:
     details.update(vix_trend=lbl, vix_trend_color=col, vix_change_pct=round(vix_chg, 2))
 
     # VIX 1Y percentile — require ≥20 data points; single-value fallback gives misleading 0th %ile
-    vix_1y = [c for c in (vix_closes or []) if c is not None]
+    # 252 bars, as in the replay. The live CBOE history is longer (332), which
+    # made "1 year" about 16 months (P1-050).
+    vix_1y = [c for c in (vix_closes or []) if c is not None][-252:]
     if len(vix_1y) >= 20:
         vix_pct = round(len([c for c in vix_1y if c < vix_val]) / len(vix_1y) * 100)
         if   vix_pct < VIX_PCTILE_LOW:  score += 5;  reasons.append(f"+5 VIX at {vix_pct}th %ile (calm zone)")
@@ -1623,7 +1625,11 @@ def _run_pillars(instruments: dict) -> dict[str, dict]:
     # cached daily close.  ATR uses highs/lows from spy_ohlcv which is not
     # spliced here (intraday OHLC would require a separate tick fetch).
     vix_hist = _splice_live(hist.get("^VIX",     []), _live("^VIX"))
-    spy_hist = _splice_live(hist.get("SPY",       []), _live("SPY"))
+    # Dated, like the streak: if Yahoo has dropped today's bar after the close,
+    # append today's price instead of overwriting yesterday's.
+    spy_hist = _splice_live(hist.get("SPY",       []), _live("SPY"),
+                            quote_date=(quotes.get("SPY") or {}).get("trade_date"),
+                            last_bar_date=instruments.get("spy_last_bar_date"))
     qqq_hist = _splice_live(hist.get("QQQ",       []), _live("QQQ"))
     rsp_hist = _splice_live(hist.get("RSP",       []), _live("RSP"))
     tnx_hist = _splice_live(hist.get("^TNX",      []), _live("^TNX"))
@@ -1689,7 +1695,7 @@ def _apply_overrides(total: int, pillars: dict, data_quality: dict) -> tuple[int
             safety_max_score = 54 if safety_max_score is None else min(safety_max_score, 54)
             if total > 54:
                 total = 54
-            override_reasons.append("SPY below 200d MA — bear-market regime, score capped at 54")
+            override_reasons.append("SPY is below its 200-day average, so the score can't go above 54")
 
     if not data_quality["valid"]:
         total = 0

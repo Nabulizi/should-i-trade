@@ -144,14 +144,24 @@ import server as srv_module
 SCRIPT_DIR = srv_module.SCRIPT_DIR
 
 def _is_safe(path_str):
-    joined = os.path.join(SCRIPT_DIR, path_str.lstrip("/"))
-    resolved = os.path.realpath(joined)
-    return resolved.startswith(os.path.realpath(SCRIPT_DIR) + os.sep)
+    return srv_module.Handler._static_path(None, path_str) is not None
 
-check("Normal path allowed",          _is_safe("/should-i-trade-v6.html"))
+check("Normal path allowed",          _is_safe("/static/app.js"))
 check("../etc/passwd blocked",         not _is_safe("/../../../etc/passwd"))
 check("..%2F..%2F blocked (decoded)",  not _is_safe("/../"))
 check("Nested traversal blocked",      not _is_safe("/static/../../etc/hosts"))
+
+
+# Rate-limit identity (P0-028): the client controls the first X-Forwarded-For hop
+from types import SimpleNamespace
+_req = SimpleNamespace(headers={"CF-Connecting-IP": "203.0.113.7",
+                                "X-Forwarded-For": "1.2.3.4, 203.0.113.7"},
+                       client_address=("10.0.0.1", 1))
+_prod, srv_module.IS_PRODUCTION = srv_module.IS_PRODUCTION, True
+check("Production trusts Cloudflare's client IP", srv_module.Handler._client_ip(_req) == "203.0.113.7")
+srv_module.IS_PRODUCTION = False
+check("A local server trusts only the socket", srv_module.Handler._client_ip(_req) == "10.0.0.1")
+srv_module.IS_PRODUCTION = _prod
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -256,6 +266,14 @@ status, _, body = head("/health")
 check("HEAD /health → 200, empty body", status == 200 and body == b"")
 status, _, _ = head("/static/app.css")
 check("HEAD static file → 200", status == 200, f"got {status}")
+# Only static/ and assets/ are served as files (P0-027).
+for private in ("/server.py", "/config.py", "/.git/HEAD", "/forecasts.jsonl", "/server.log",
+                "/watchlists/Watchlist_Example.txt", "/static/../server.py", "/static"):
+    check(f"GET {private} is not served", get(private)[0] == 404)
+    check(f"HEAD {private} is not served", head(private)[0] == 404)
+check("GET /assets/logo.svg → 200", get("/assets/logo.svg")[0] == 200)
+check("A local server listens on this computer only", srv_module.HOST == "127.0.0.1" or
+      "config_local" in sys.modules)
 status, _, _ = head("/nonexistent-route-xyz")
 check("HEAD unknown route → 404", status == 404, f"got {status}")
 

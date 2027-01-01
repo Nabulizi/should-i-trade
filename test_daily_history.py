@@ -4,7 +4,7 @@ Covers: record/load roundtrip, same-date replacement, invalid-data skip,
 maxlen cap, yesterday lookup, corrupt-file recovery. Fully offline.
 """
 from __future__ import annotations
-import os, sys, tempfile, unittest
+import json, os, sys, tempfile, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -70,6 +70,22 @@ class TestDailyHistory(unittest.TestCase):
         with open(self.path, "w") as f:
             f.write("{not json")
         self.assertEqual(load_daily_history(self.path), [])
+
+
+class TestPreviousClose(unittest.TestCase):
+    """P1-049: compare with the close before the session the prices describe."""
+
+    def test_premarket_and_weekend_skip_the_close_being_shown(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "h.json")
+            with open(path, "w") as f:
+                json.dump([{"date": "2026-12-30"}, {"date": "2026-12-31"}], f)
+            shown = lambda day: {"as_of": {"market_data_as_of": day}}
+            prev = lambda data, today: daily_history.previous_close(data, today, path)["date"]
+            # Jan 2 is a Saturday: the page still shows the Dec 31 close.
+            self.assertEqual(prev(shown("2026-12-31"), "2027-01-02"), "2026-12-30")
+            self.assertEqual(prev(shown("2027-01-04"), "2027-01-04"), "2026-12-31")
+            self.assertEqual(prev({}, "2027-01-04"), "2026-12-31")
 
 
 if __name__ == "__main__":

@@ -202,7 +202,7 @@ class TestEodJobRetry(unittest.TestCase):
         import server
         valid = _payload()
         last_fired = {"eod": None, "push": None}
-        with patch.object(server, "et_now", return_value=dt(2026, 12, 2, 16, 34)), \
+        with patch.object(server, "et_now", return_value=dt(2026, 12, 2, 17, 34)), \
              patch.object(server, "market_state", return_value={"state": "afterhours"}), \
              patch.object(server, "_fresh_dashboard",
                           side_effect=[_payload(valid=False), valid]), \
@@ -218,6 +218,39 @@ class TestEodJobRetry(unittest.TestCase):
             self.assertEqual(last_fired["eod"], "2026-12-02")
             self.assertEqual(mock_snap.call_count, 2)
             mock_fc.assert_called_once_with(valid, "2026-12-02")
+
+
+class TestSchedulerEdges(unittest.TestCase):
+
+    def _run(self, when, state, **patches):
+        import server
+        last_fired = {"eod": None, "push": None}
+        with patch.object(server, "et_now", return_value=when), \
+             patch.object(server, "market_state", return_value={"state": state}), \
+             patch.object(server, "record_daily_snapshot", return_value={"date": "x"}), \
+             patch.object(server.forecast_log, "grade_pending", return_value=0), \
+             patch.object(server.notify, "channels_configured", return_value=True), \
+             patch.object(server, "_fresh_dashboard", return_value=patches["data"]), \
+             patch.object(server.forecast_log, "record_forecast",
+                          side_effect=patches.get("record")), \
+             patch.object(server.notify, "push_report", return_value=1) as push:
+            try:
+                server._run_due_jobs(last_fired)
+            except OSError:
+                pass
+        return last_fired, push
+
+    def test_outage_does_not_push_or_use_up_the_morning(self):
+        from datetime import datetime as dt
+        fired, push = self._run(dt(2026, 12, 2, 9, 1), "premarket", data=_payload(valid=False))
+        push.assert_not_called()
+        self.assertIsNone(fired["push"])
+
+    def test_failed_forecast_write_is_retried(self):
+        from datetime import datetime as dt
+        fired, _ = self._run(dt(2026, 12, 2, 17, 31), "afterhours",
+                             data=_payload(), record=OSError("disk full"))
+        self.assertIsNone(fired["eod"])
 
 
 if __name__ == "__main__":

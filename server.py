@@ -19,11 +19,11 @@ from scoring import compute_dashboard, DECISION_BANDS
 from analysis import roundtable
 from watchlist import compute_watchlist_health
 from data import et_now, market_state
-from daily_history import record_daily_snapshot, yesterday_snapshot
+from daily_history import record_daily_snapshot, previous_close
 import forecast_log
 import notify
 from config import (
-    PORT as _CONFIG_PORT, DASHBOARD_TTL, WATCHLIST_TTL, HISTORY_MAXLEN,
+    PORT as _CONFIG_PORT, HOST, DASHBOARD_TTL, WATCHLIST_TTL, HISTORY_MAXLEN,
     RATE_LIMIT_MAX, RATE_LIMIT_WINDOW, SSE_KEEPALIVE_SECS,
     SSE_MAX_CLIENTS, SSE_MAX_LIFETIME_SECS,
     EOD_SNAPSHOT_TIME_ET, PUSH_TIME_ET,
@@ -43,6 +43,7 @@ logger = logging.getLogger(__name__)
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 HTML_FILE = "should-i-trade-v6.html"
 CLASSIC_HTML_FILE = "classic.html"   # original terminal UI, served at /classic
+PUBLIC_DIRS = ("static", "assets")   # the only folders served as files
 HISTORY_FILE = os.path.join(SCRIPT_DIR, "history.json")
 # In production, allow all origins (public dashboard, no auth).
 # Locally, restrict to dev URL.
@@ -206,8 +207,7 @@ def _do_recompute() -> dict:
         data["score_delta"] = None
 
     data["stale"] = False
-    # Previous trading day's close snapshot for the "Since yesterday" strip.
-    data["yesterday"] = yesterday_snapshot(et_now().date().isoformat())
+    data["yesterday"] = previous_close(data, et_now().date().isoformat())
 
     with _DASHBOARD_LOCK:
         _DASHBOARD_CACHE["data"] = data
@@ -473,24 +473,28 @@ class Handler(BaseHTTPRequestHandler):
             logger.debug("SSE client disconnected (%d remaining)", len(_SSE_CLIENTS))
 
     def _client_ip(self) -> str:
-        """Rate-limit identity. Behind Render's proxy every socket peer is the
-        load balancer, so the real client is the first X-Forwarded-For hop
-        (set by the platform; not client-spoofable there). Locally only the
-        socket address is trusted — a direct client could forge the header."""
+        """Rate-limit identity. Behind Render every socket peer is the load
+        balancer. Cloudflare fronts Render and sets CF-Connecting-IP itself,
+        while it appends to whatever X-Forwarded-For the client sent, so the
+        latter's first hop is only a fallback. Locally only the socket address
+        is trusted — a direct client could forge either header."""
         if IS_PRODUCTION:
+            cf_ip = self.headers.get("CF-Connecting-IP", "").strip()
+            if cf_ip:
+                return cf_ip
             xff = self.headers.get("X-Forwarded-For", "")
             if xff:
                 return xff.split(",")[0].strip()
         return self.client_address[0]
 
     def _static_path(self, path: str) -> str | None:
-        """Resolve a static file request; None unless it is a real file that
-        stays inside SCRIPT_DIR (path-traversal-safe)."""
-        joined = os.path.join(SCRIPT_DIR, path.lstrip("/"))
-        resolved = os.path.realpath(joined)
-        if not resolved.startswith(os.path.realpath(SCRIPT_DIR) + os.sep):
-            return None
-        return resolved if os.path.isfile(resolved) else None
+        """Resolve a static file request; None unless it is a real file inside
+        PUBLIC_DIRS. Everything else in the project folder (.git, logs, the
+        forecast log, config_local.py, watchlists) stays private."""
+        resolved = os.path.realpath(os.path.join(SCRIPT_DIR, path.lstrip("/")))
+        allowed = tuple(os.path.realpath(os.path.join(SCRIPT_DIR, d)) + os.sep
+                        for d in PUBLIC_DIRS)
+        return resolved if resolved.startswith(allowed) and os.path.isfile(resolved) else None
 
     def do_HEAD(self):
         """HEAD support for uptime monitors and link checkers (P0-014)."""
@@ -627,11 +631,7 @@ class Handler(BaseHTTPRequestHandler):
             self._file(os.path.join(SCRIPT_DIR, HTML_FILE))
             return
 
-        # ── static files (path-traversal-safe) ────────────────────────────
-        joined = os.path.join(SCRIPT_DIR, path.lstrip("/"))
-        if not os.path.realpath(joined).startswith(os.path.realpath(SCRIPT_DIR) + os.sep):
-            self._json({"error": "forbidden"}, 403)
-            return
+        # ── static files (PUBLIC_DIRS only) ───────────────────────────────
         static_path = self._static_path(path)
         if static_path:
             ext = path.rsplit(".", 1)[-1]
@@ -665,23 +665,26 @@ def _run_due_jobs(last_fired: dict) -> None:
     today = et.date().isoformat()
     tradable = market_state()["state"] not in ("weekend", "closed")
 
-    if _job_due(EOD_SNAPSHOT_TIME_ET, et, last_fired["eod"], tradable):
+    # Retries run until after hours end at 20:00, the same as eod_job.py.
+    if _job_due(EOD_SNAPSHOT_TIME_ET, et, last_fired["eod"], tradable, grace_min=150):
         eod_data = _fresh_dashboard()
         # Invalid data (e.g. a macOS dark wake with no network) leaves the job
         # unfired, so the next 30s cycle retries within the grace window.
         if record_daily_snapshot(eod_data, today):
-            last_fired["eod"] = today
             # P3-001: one immutable forecast record per trading day, then grade
             # any prior forecasts whose next session has since completed.
             forecast_log.record_forecast(eod_data, today)
+            last_fired["eod"] = today
             forecast_log.grade_pending()
             logger.info("EOD snapshot recorded for %s", today)
 
     if notify.channels_configured() and \
             _job_due(PUSH_TIME_ET, et, last_fired["push"], tradable):
-        last_fired["push"] = today
         data = _fresh_dashboard()
-        yday = yesterday_snapshot(today)
+        if not data.get("data_quality", {}).get("valid", False):
+            return   # an outage is not a band change; the next cycle retries
+        last_fired["push"] = today
+        yday = previous_close(data, today)
         sent = notify.push_report(notify.build_report(data, yday),
                                   band_change=notify.band_changed(data, yday))
         logger.info("Morning push: %d channel(s) delivered", sent)
@@ -722,8 +725,11 @@ def main():
 
     _load_history()
 
-    threading.Thread(target=_scheduler_loop, daemon=True,
-                     name="daily-scheduler").start()
+    # test_smoke.py runs this file for real; it must not write the day's
+    # forecast record or send a push.
+    if not os.environ.get("DISABLE_SCHEDULER"):
+        threading.Thread(target=_scheduler_loop, daemon=True,
+                         name="daily-scheduler").start()
 
     # Auto-open the browser only for interactive local runs: never in
     # production, and never under launchd/cron (no TTY) — a background
@@ -743,7 +749,7 @@ def main():
                 return  # browser dropped connection — not an error
             super().handle_error(request, client_address)
 
-    server = _QuietServer(("", PORT), Handler)
+    server = _QuietServer(("" if IS_PRODUCTION else HOST, PORT), Handler)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

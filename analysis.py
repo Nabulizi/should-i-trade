@@ -63,7 +63,7 @@ def persona_technician(d: dict) -> dict:
     elif ma_count == 1:
         read = "Broken structure. Price is below most of its key moving averages."
     else:
-        read = "All three MAs rolling over. SPY is in a bear-market structure."
+        read = "SPY is below its 20, 50 and 200-day averages, a bear-market structure."
 
     points = []
 
@@ -340,14 +340,18 @@ def persona_risk(d: dict) -> dict:
     elif sectors_pos <= 4:
         points.append({"icon": "🔴", "text": f"Only {sectors_pos}/{sectors_tot} sectors positive — breadth rolling, and the index looks stronger than most stocks."})
 
-    # Closing verdict
+    # Closing verdict. The pillar score alone can read 65 while VIX spikes or the
+    # risk line's own volatility check is on, so check those before "no flags".
+    warned = (any(pt["icon"] != "✅" for pt in points)
+              or any(c["label"] == "SPY volatility" and c["on"]
+                     for c in (d.get("risk_read") or {}).get("checks", [])))
     if vix and vix < 15 and flow_score >= 75:
         verdict = "Complacency risk is my concern while VIX is this low."
     elif vix9d_label == "Fear Spike" and skew_label in SKEW_HEDGING_LABELS:
         verdict = "Dual vol warning active until either VIX9D or SKEW normalises."
     elif vix and vix >= 25:
         verdict = "Volatility is in charge, and swings are large."
-    elif score >= 65:
+    elif score >= 65 and not warned:
         verdict = "Vol backdrop supportive — no elevated-risk flags from this desk."
     else:
         verdict = "Mixed vol signals, with some risk flags active."
@@ -583,6 +587,14 @@ def roundtable(dashboard: dict, use_ai: bool = False) -> dict:
     use_ai=True:            5-agent Gemini debate; falls back to rule-based
                             silently on any failure.
     """
+    if (dashboard.get("data_quality") or {}).get("valid") is False:
+        # The scorers fall back to zeros, which the lenses would describe as a
+        # bear market. No data means no read.
+        return {"personas": [], "timestamp": time.strftime("%H:%M UTC", time.gmtime()),
+                "ai_used": False, "engine": "rule-based", "model": None,
+                "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "note": "Live market data is unavailable, so there is no desk read."}
+
     if use_ai and _AI_AVAILABLE and _ai_roundtable is not None:
         result = _ai_roundtable(dashboard)
         if result is not None:

@@ -6,6 +6,7 @@ No network: bars are synthetic, files live in a temp dir.
 """
 from __future__ import annotations
 import json, os, sys, tempfile, unittest
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -151,6 +152,16 @@ class TestGrading(_TmpFiles):
         self.assertEqual(open(fl.FORECAST_FILE).read(), before)
         self.assertEqual(len(fl._read_jsonl(fl.OUTCOME_FILE)), 1)
 
+    def test_todays_bar_is_not_graded(self):
+        # 2026-12-29 was graded at 16:30 the next day as -0.887%; the final
+        # close made it -0.905%, and outcomes are never rewritten.
+        from datetime import datetime
+        fl.record_forecast(_dashboard(), "2026-07-10")
+        with patch("data.et_now", return_value=datetime(2026, 7, 13, 19, 0)):
+            self.assertEqual(fl.grade_pending(bars=_BARS), 0)
+        with patch("data.et_now", return_value=datetime(2026, 7, 14, 17, 30)):
+            self.assertEqual(fl.grade_pending(bars=_BARS), 1)
+
     def test_ungradeable_forecast_waits(self):
         fl.record_forecast(_dashboard(), "2026-07-13")          # last bar → no next
         self.assertEqual(fl.grade_pending(bars=_BARS), 0)
@@ -176,11 +187,18 @@ class TestAudit(_TmpFiles):
         self.assertFalse(report["ok"])
         self.assertEqual(report["tampered"], ["2026-07-10"])
 
-    def test_gap_between_forecasts_is_reported(self):
+    def test_every_missed_trading_day_is_reported(self):
         fl.record_forecast(_dashboard(), "2026-07-01")
-        fl.record_forecast(_dashboard(), "2026-07-10")          # > 4 calendar days
-        report = fl.audit()
-        self.assertEqual(report["gaps"], ["2026-07-01 → 2026-07-10"])
+        fl.record_forecast(_dashboard(), "2026-07-07")          # Jul 3 holiday, 4-5 weekend
+        self.assertEqual(fl.audit()["missed_days"], ["2026-07-02", "2026-07-06"])
+        self.assertEqual(fl.status()["missed_days"], 2)
+
+    def test_unreadable_line_does_not_hide_later_records(self):
+        fl.record_forecast(_dashboard(), "2026-07-01")
+        with open(fl.FORECAST_FILE, "a") as f:
+            f.write('{"forecast_date": "2026-07-\n')
+        fl.record_forecast(_dashboard(), "2026-07-06")
+        self.assertFalse(fl.record_forecast(_dashboard(), "2026-07-06"))
 
     def test_status_shape(self):
         fl.record_forecast(_dashboard(), "2026-07-10")

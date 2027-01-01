@@ -8,7 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import eod_job
 
-SETTLED = datetime(2026, 11, 2, 16, 30)
+SETTLED = datetime(2026, 11, 2, 17, 30)
 
 
 class TestEodJob(unittest.TestCase):
@@ -31,8 +31,9 @@ class TestEodJob(unittest.TestCase):
                 mock_fc.assert_not_called()
 
     def test_after_hours_before_settle_time_records_nothing(self):
-        # VIX settles at 16:15 ET; a 16:10 run read pre-final data on 2026-11-02.
-        early = datetime(2026, 11, 2, 16, 10)
+        # SPY volume is unfinished at 16:30: on 2026-12-17 that run missed the
+        # +8 for high volume that the final 1.25x ratio earned.
+        early = datetime(2026, 12, 17, 16, 30)
         with patch("data.market_state", return_value={"state": "afterhours"}), \
              patch("data.et_now", return_value=early), \
              patch("scoring.compute_dashboard") as mock_dash:

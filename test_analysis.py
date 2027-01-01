@@ -120,6 +120,17 @@ def _make_dashboard(
 # ═══════════════════════════════════════════════════════════════════════════
 # 1. _pick_stance thresholds
 # ═══════════════════════════════════════════════════════════════════════════
+class TestOutage(unittest.TestCase):
+    """P1-048: an outage scores 0, which read as "a bear-market structure"."""
+
+    def test_no_desk_read_without_valid_data(self):
+        d = _make_dashboard()
+        d["data_quality"] = {"valid": False}
+        out = roundtable(d, use_ai=True)
+        self.assertEqual(out["personas"], [])
+        self.assertIn("unavailable", out["note"])
+
+
 class TestPickStance(unittest.TestCase):
 
     def test_bullish_at_75(self):
@@ -373,6 +384,16 @@ class TestPersonaRisk(unittest.TestCase):
         d = _make_dashboard(vix9d_label="Fear Spike", skew_label="Elevated Hedging")
         r = persona_risk(d)
         self.assertIn("dual vol warning", r["verdict"].lower())
+
+    def test_no_flags_verdict_requires_no_flags(self):
+        # 2026-12-31: "no elevated-risk flags" sat under a High risk level while
+        # VIX was spiking and SPY volatility was its own warning.
+        self.assertIn("no elevated-risk flags", persona_risk(_make_dashboard(vol_score=70))["verdict"])
+        d = _make_dashboard(vol_score=70, vix_trend="Spiking")
+        self.assertIn("risk flags active", persona_risk(d)["verdict"])
+        d = _make_dashboard(vol_score=70)
+        d["risk_read"] = {"checks": [{"label": "SPY volatility", "on": True, "detail": ""}]}
+        self.assertIn("risk flags active", persona_risk(d)["verdict"])
 
     def test_breadth_divergence_in_points(self):
         d = _make_dashboard(rsp_vs_spy=-0.6)

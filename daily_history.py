@@ -1,18 +1,18 @@
 """daily_history.py — one end-of-day snapshot per trading day.
 
-Feeds the "Since yesterday" dashboard strip and the morning push report.
+Feeds the "since the previous close" dashboard strip and the morning push report.
 Storage: daily_history.json (git-ignored, auto-created, atomic writes),
 newest entry last, capped at config.DAILY_HISTORY_MAXLEN.
 """
 from __future__ import annotations
 import json, logging, os, tempfile
 
-from config import DAILY_HISTORY_MAXLEN
+from config import DAILY_HISTORY_MAXLEN, DATA_DIR
 
 logger = logging.getLogger(__name__)
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-DAILY_HISTORY_FILE = os.path.join(SCRIPT_DIR, "daily_history.json")
+DAILY_HISTORY_FILE = os.path.join(DATA_DIR or SCRIPT_DIR, "daily_history.json")
 
 _PILLARS = ("volatility", "trend", "breadth", "momentum", "macro")
 
@@ -72,3 +72,13 @@ def yesterday_snapshot(today_date: str,
     """Newest snapshot strictly before today_date (ISO yyyy-mm-dd), else None."""
     prior = [s for s in load_daily_history(path) if s.get("date", "") < today_date]
     return prior[-1] if prior else None
+
+
+def previous_close(data: dict, today_date: str,
+                   path: str = DAILY_HISTORY_FILE) -> dict | None:
+    """Snapshot of the close before the session this reading describes. Before
+    the open and on weekends the prices are still the last close, so comparing
+    with "yesterday" would compare that close with itself."""
+    as_of = data.get("as_of") or {}
+    session = as_of.get("market_data_as_of") or as_of.get("history_last_bar")
+    return yesterday_snapshot(session or today_date, path)

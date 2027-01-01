@@ -1012,6 +1012,18 @@ def _nyse_holidays(y: int) -> set:
     return holidays
 
 
+def is_trading_day(d: date) -> bool:
+    return d.weekday() < 5 and d not in _nyse_holidays(d.year)
+
+
+def is_early_close(d: date) -> bool:
+    """NYSE closes at 1 PM ET on July 3, the day after Thanksgiving, and
+    Christmas Eve, when those are trading days."""
+    thanksgiving = _nth_weekday(d.year, 11, 3, 4)
+    return is_trading_day(d) and ((d.month, d.day) in {(7, 3), (12, 24)}
+                                  or d == thanksgiving + timedelta(days=1))
+
+
 def et_now() -> datetime:
     """Current US/Eastern wall-clock time as a naive datetime (DST-aware)."""
     now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
@@ -1025,6 +1037,7 @@ def market_state() -> dict:
     hour, minute = et.hour, et.minute
     minutes = hour * 60 + minute
     today = et.date()
+    close = (13 if is_early_close(today) else 16) * 60
 
     if et.weekday() >= 5:
         state, label, color = "weekend", "Weekend", "gray"
@@ -1034,9 +1047,9 @@ def market_state() -> dict:
         state, label, color = "closed",    "Closed",      "gray"
     elif minutes < 9 * 60 + 30:                      # 4:00 – 9:30 AM
         state, label, color = "premarket", "Pre-Market",  "orange"
-    elif minutes < 16 * 60:                          # 9:30 AM – 4:00 PM
+    elif minutes < close:                            # 9:30 AM – 4:00 PM (1:00 on early closes)
         state, label, color = "open",      "Market Open", "green"
-    elif minutes < 20 * 60:                          # 4:00 – 8:00 PM
+    elif minutes < 20 * 60:                          # close – 8:00 PM
         state, label, color = "afterhours","After Hours", "orange"
     else:
         state, label, color = "closed",    "Closed",      "gray"
@@ -1436,12 +1449,15 @@ def earnings_season() -> dict:
 
 
 # 2026–2027 FOMC meeting decision dates (day 2 of each meeting, when statement hits).
-# Source: federalreserve.gov  ·  Update annually when Fed publishes new schedule.
+# Source: federalreserve.gov/monetarypolicy/fomccalendars.htm, checked 2026-12-31
+# after the Fed revised 2027 on 2026-11-12. The Oct 26-27, 2027 meeting is a
+# strategy meeting with no rate decision, so it is left out on purpose.
+# Update annually when the Fed publishes a new schedule.
 _FOMC_2026_2027 = [
     "2026-01-28", "2026-03-18", "2026-04-29", "2026-06-17",
     "2026-07-29", "2026-09-16", "2026-10-28", "2026-12-09",
-    "2027-01-27", "2027-03-17", "2027-04-28", "2027-06-16",
-    "2027-07-28", "2027-09-15", "2027-10-27", "2027-12-08",
+    "2027-01-27", "2027-03-17", "2027-04-28", "2027-06-09",
+    "2027-07-28", "2027-09-15", "2027-11-17",
 ]
 
 # Last FOMC date in list — used to warn when coverage is running out.
